@@ -47,6 +47,14 @@ CURRENT_PLUGIN="$(find_systemtray_plugin)" || {
     exit 1
 }
 
+CURRENT_VERSION="$(installed_plasma_version || true)"
+CURRENT_TAG="v${CURRENT_VERSION}"
+[[ "$CURRENT_TAG" == "${SOURCE_TAG:-}" ]] || {
+    echo "ERROR: restore backup is for ${SOURCE_TAG:-unknown}, installed Plasma is ${CURRENT_TAG:-unknown}."
+    echo "Reapply with a verified stock plugin for the installed version before restoring."
+    exit 1
+}
+
 sudo cp "$BACKUP" "$SYSTEM_PLUGIN"
 
 RESTORED_SHA="$(sha256_file "$SYSTEM_PLUGIN")"
