@@ -129,12 +129,36 @@ if [[ -n "$BACKUP_FROM" ]]; then
     fi
 fi
 
+ROTATE_BACKUP=0
+RECORDED_TAG=""
 if [[ -f "$STATE_FILE" ]]; then
-    recorded_tag="$(sed -n "s/^SOURCE_TAG='\\([^']*\\)'$/\\1/p" "$STATE_FILE")"
-    if [[ -z "$recorded_tag" || "$recorded_tag" != "$SOURCE_TAG" ]]; then
-        echo "ERROR: managed restore backup belongs to ${recorded_tag:-unknown}, current package is $SOURCE_TAG." >&2
-        echo "Preserve/archive previous managed state, then use a verified stock plugin from $SOURCE_TAG for a new managed installation." >&2
+    RECORDED_TAG="$(sed -n "s/^SOURCE_TAG='\\([^']*\\)'$/\\1/p" "$STATE_FILE")"
+    if [[ -z "$RECORDED_TAG" ]]; then
+        echo "ERROR: managed state has no source tag; refusing to reuse its backup." >&2
         exit 1
+    fi
+    if [[ "$RECORDED_TAG" != "$SOURCE_TAG" ]]; then
+        recorded_series="$(plasma_series "${RECORDED_TAG#v}")"
+        if [[ "$recorded_series" != "$SERIES" ]]; then
+            echo "ERROR: managed backup belongs to $RECORDED_TAG, outside current Plasma $SERIES series." >&2
+            echo "A fresh compatibility review and managed installation are required." >&2
+            exit 1
+        fi
+        if [[ -z "$BACKUP_FROM" ]]; then
+            echo "ERROR: managed backup belongs to $RECORDED_TAG; provide --backup-from with the verified stock $SOURCE_TAG plugin to rotate it safely." >&2
+            exit 1
+        fi
+        if [[ "$BACKUP_FROM_NEEDS_SUDO" -eq 1 ]]; then
+            supplied_sha="$(sudo sha256sum "$BACKUP_FROM" | awk '{print $1}')"
+        else
+            supplied_sha="$(sha256_file "$BACKUP_FROM")"
+        fi
+        current_sha="$(sha256_file "$SYSTEM_PLUGIN")"
+        if [[ "$supplied_sha" != "$current_sha" ]]; then
+            echo "ERROR: --backup-from must exactly match the currently installed plugin; refusing backup rotation." >&2
+            exit 1
+        fi
+        ROTATE_BACKUP=1
     fi
 elif [[ -f "$BACKUP" ]]; then
     echo "ERROR: managed backup exists without recorded source-version state; refusing to reuse it." >&2
@@ -142,6 +166,9 @@ elif [[ -f "$BACKUP" ]]; then
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
+    if [[ "$ROTATE_BACKUP" -eq 1 ]]; then
+        echo "DRY RUN: will archive the $RECORDED_TAG backup and use the verified stock $SOURCE_TAG plugin as the new restore backup."
+    fi
     echo "DRY RUN COMPLETE. No source checkout, build, backup, install, or Plasma restart was performed."
     exit 0
 fi
@@ -196,29 +223,48 @@ if ldd "$PLUGIN" | grep -q 'not found'; then
     exit 1
 fi
 
-if [[ ! -f "$BACKUP" ]]; then
+if [[ "$ROTATE_BACKUP" -eq 1 ]]; then
+    ARCHIVE_BACKUP="${BACKUP}.${RECORDED_TAG}"
+    if [[ -e "$ARCHIVE_BACKUP" ]]; then
+        echo "ERROR: versioned backup archive already exists: $ARCHIVE_BACKUP" >&2
+        echo "Preserve it manually before retrying; no backup was overwritten." >&2
+        exit 1
+    fi
+    mv "$BACKUP" "$ARCHIVE_BACKUP"
+    echo "Preserved previous stock backup: $ARCHIVE_BACKUP"
+    if [[ "$BACKUP_FROM_NEEDS_SUDO" -eq 1 ]]; then
+        TMP_BACKUP="$STATE_DIR/.stock-backup.tmp"
+        sudo cp -a "$BACKUP_FROM" "$TMP_BACKUP"
+        sudo chown "$(id -u):$(id -g)" "$TMP_BACKUP"
+        mv "$TMP_BACKUP" "$BACKUP"
+    else
+        cp -a "$BACKUP_FROM" "$BACKUP"
+    fi
+elif [[ ! -f "$BACKUP" ]]; then
     if [[ -z "$BACKUP_FROM" ]]; then
         echo "ERROR: first managed installation requires --backup-from with a verified stock plugin." >&2
         exit 1
     fi
-    echo "Creating immutable restore backup..."
-    if [[ -n "$BACKUP_FROM" ]]; then
-        if [[ "$BACKUP_FROM_NEEDS_SUDO" -eq 1 ]]; then
-            TMP_BACKUP="$STATE_DIR/.stock-backup.tmp"
-            sudo cp -a "$BACKUP_FROM" "$TMP_BACKUP"
-            sudo chown "$(id -u):$(id -g)" "$TMP_BACKUP"
-            mv "$TMP_BACKUP" "$BACKUP"
-        else
-            cp -a "$BACKUP_FROM" "$BACKUP"
-        fi
+    if [[ "$BACKUP_FROM_NEEDS_SUDO" -eq 1 ]]; then
+        TMP_BACKUP="$STATE_DIR/.stock-backup.tmp"
+        sudo cp -a "$BACKUP_FROM" "$TMP_BACKUP"
+        sudo chown "$(id -u):$(id -g)" "$TMP_BACKUP"
+        mv "$TMP_BACKUP" "$BACKUP"
     else
-        cp -a "$SYSTEM_PLUGIN" "$BACKUP"
+        cp -a "$BACKUP_FROM" "$BACKUP"
     fi
 fi
 
-if [[ -n "$BACKUP_FROM" && "$(sha256_file "$BACKUP_FROM")" != "$(sha256_file "$BACKUP")" ]]; then
-    echo "ERROR: --backup-from differs from immutable restore backup." >&2
-    exit 1
+if [[ -n "$BACKUP_FROM" ]]; then
+    if [[ "$BACKUP_FROM_NEEDS_SUDO" -eq 1 ]]; then
+        supplied_sha="$(sudo sha256sum "$BACKUP_FROM" | awk '{print $1}')"
+    else
+        supplied_sha="$(sha256_file "$BACKUP_FROM")"
+    fi
+    [[ "$supplied_sha" == "$(sha256_file "$BACKUP")" ]] || {
+        echo "ERROR: --backup-from differs from managed restore backup." >&2
+        exit 1
+    }
 fi
 BACKUP_SHA="$(sha256_file "$BACKUP")"
 BUILT_SHA="$(sha256_file "$PLUGIN")"
