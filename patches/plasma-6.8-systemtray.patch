@@ -1,5 +1,5 @@
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..d4dd063 100644
+index 78e4855..aa260d1 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,8 +12,19 @@ index 78e4855..d4dd063 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
+@@ -41,6 +44,10 @@
+       <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
+       <default>2</default>
+     </entry>
++    <entry name="showPopupLabels" type="bool">
++      <label>Whether to show item names next to icons in the System Tray popup. If false, the popup shows a compact icon grid and names appear as tooltips.</label>
++      <default>true</default>
++    </entry>
+     <entry name="pin" type="Bool">
+       <label>Whether the popup should remain open when another window is activated</label>
+       <default>false</default>
 diff --git a/applets/systemtray/qml/AbstractItem.qml b/applets/systemtray/qml/AbstractItem.qml
-index 007e62c..fb2c302 100644
+index 007e62c..a622d9e 100644
 --- a/applets/systemtray/qml/AbstractItem.qml
 +++ b/applets/systemtray/qml/AbstractItem.qml
 @@ -11,6 +11,8 @@ pragma ComponentBehavior: Bound
@@ -37,7 +48,19 @@ index 007e62c..fb2c302 100644
  
      required property string itemId
      /*required*/ property alias text: label.text
-@@ -57,44 +64,103 @@ PlasmaCore.ToolTipArea {
+@@ -34,6 +41,11 @@ PlasmaCore.ToolTipArea {
+ 
+     readonly property alias iconContainer: iconContainer
+     readonly property bool inHiddenLayout: effectiveStatus === PlasmaCore.Types.PassiveStatus
++    // Name shown as a label next to the icon (popup list mode only).
++    readonly property bool showsLabel: inHiddenLayout && !compactMode && Plasmoid.configuration.showPopupLabels
++    // Icon-only presentation: panel, compact overflow, or popup with names hidden.
++    // In these cases the tooltip has to carry the item's name.
++    readonly property bool iconOnly: inVisibleLayout || (inHiddenLayout && !showsLabel)
+     readonly property bool inVisibleLayout: effectiveStatus === PlasmaCore.Types.ActiveStatus
+ 
+     property bool effectivePressed: false
+@@ -57,44 +69,103 @@ PlasmaCore.ToolTipArea {
                  || abstractItem.status === PlasmaCore.Types.RequiresAttentionStatus)
              && Kirigami.Units.longDuration > 0
      }
@@ -174,7 +197,7 @@ index 007e62c..fb2c302 100644
          }
      }
  
-@@ -165,7 +231,9 @@ PlasmaCore.ToolTipArea {
+@@ -165,7 +236,9 @@ PlasmaCore.ToolTipArea {
  
              property alias container: abstractItem
              property alias inVisibleLayout: abstractItem.inVisibleLayout
@@ -185,17 +208,43 @@ index 007e62c..fb2c302 100644
  
              Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
              implicitWidth: root.vertical && abstractItem.inVisibleLayout ? abstractItem.width : size
-@@ -177,7 +245,7 @@ PlasmaCore.ToolTipArea {
+@@ -177,7 +250,7 @@ PlasmaCore.ToolTipArea {
              Layout.fillWidth: true
              maximumLineCount: abstractItem.maxTextLines
  
 -            visible: abstractItem.inHiddenLayout
-+            visible: abstractItem.inHiddenLayout && !abstractItem.compactMode
++            visible: abstractItem.showsLabel
  
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
+diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
+index 043a621..5c721d9 100644
+--- a/applets/systemtray/qml/ConfigGeneral.qml
++++ b/applets/systemtray/qml/ConfigGeneral.qml
+@@ -32,6 +32,7 @@ KCMUtils.ScrollViewKCM {
+     property bool cfg_scaleIconsToFit
+     property int cfg_iconSpacing
+     property bool cfg_reverseIconOrder
++    property bool cfg_showPopupLabels
+     property bool cfg_showAllItems
+     property list<string> cfg_shownItems: []
+     property list<string> cfg_hiddenItems: []
+@@ -308,6 +309,13 @@ KCMUtils.ScrollViewKCM {
+                 textFormat: Text.PlainText
+                 font: Kirigami.Theme.smallFont
+             }
++
++            QQC2.CheckBox {
++                Kirigami.FormData.label: i18nc("@label:checkbox", "Popup:")
++                text: i18nc("@option:check", "Show item names")
++                checked: iconsPage.cfg_showPopupLabels
++                onToggled: iconsPage.cfg_showPopupLabels = checked
++            }
+         }
+     }
+ 
 diff --git a/applets/systemtray/qml/ExpandedRepresentation.qml b/applets/systemtray/qml/ExpandedRepresentation.qml
-index 7e29cb1..daf9980 100644
+index 7e29cb1..cc19907 100644
 --- a/applets/systemtray/qml/ExpandedRepresentation.qml
 +++ b/applets/systemtray/qml/ExpandedRepresentation.qml
 @@ -9,6 +9,8 @@ pragma ComponentBehavior: Bound
@@ -215,7 +264,7 @@ index 7e29cb1..daf9980 100644
      property alias plasmoidContainer: container
  
      // Header
-@@ -38,7 +41,143 @@ Item {
+@@ -38,7 +41,138 @@ Item {
          }
      }
  
@@ -240,15 +289,10 @@ index 7e29cb1..daf9980 100644
 +                return;
 +            }
 +
-+            const columns = Math.max(1, Math.floor(upper.width / upper.cellWidth));
-+            const column = Math.max(0, Math.min(
-+                Math.floor(local.x / upper.cellWidth),
-+                columns - 1
-+            ));
-+            const row = Math.max(0, Math.floor(local.y / upper.cellHeight));
-+
-+            let index = row * columns + column;
-+            index = Math.max(0, Math.min(index, upper.count - 1));
++            const index = upper.indexAt(local.x + upper.contentX, local.y + upper.contentY);
++            if (index < 0) {
++                return;
++            }
 +
 +            const target = upper.itemAtIndex(index);
 +            const targetId = target?.model?.itemId ?? "";
@@ -261,8 +305,8 @@ index 7e29cb1..daf9980 100644
 +
 +            // Row-major grid: left/right half of the hovered cell means
 +            // before/after that applet.
-+            const before = (local.x - column * upper.cellWidth)
-+                < upper.cellWidth / 2;
++            const before = target.mapFromItem(upper, local.x, local.y).x
++                < target.width / 2;
 +
 +
 +            Plasmoid.reorderTrayItem(itemId, targetId, before);
@@ -359,7 +403,7 @@ index 7e29cb1..daf9980 100644
      ColumnLayout {
          id: expandedRepresentation
          anchors.fill: parent
-@@ -243,8 +382,11 @@ Item {
+@@ -243,8 +377,11 @@ Item {
                  KeyNavigation.left: actionsButton.visible ? actionsButton : actionsButton.KeyNavigation.left
                  KeyNavigation.right: pinButton
  
@@ -373,7 +417,7 @@ index 7e29cb1..daf9980 100644
                  }
                  onClicked: actionsButton.applet.plasmoid.internalAction("configure").trigger();
              }
-@@ -263,18 +405,22 @@ Item {
+@@ -263,18 +400,22 @@ Item {
                  KeyNavigation.left: configureButton.visible ? configureButton : configureButton.KeyNavigation.left
                  KeyNavigation.tab: hiddenItemsView.visible ? hiddenItemsView.layout : container.currentItem?.nextItemInFocusChain() ?? null
  
@@ -399,7 +443,7 @@ index 7e29cb1..daf9980 100644
              visible: !systemTrayState.activeApplet
  
              KeyNavigation.up: pinButton
-@@ -287,6 +433,60 @@ Item {
+@@ -287,6 +428,60 @@ Item {
              }
          }
  
@@ -461,10 +505,16 @@ index 7e29cb1..daf9980 100644
          PlasmoidPopupsContainer {
              id: container
 diff --git a/applets/systemtray/qml/HiddenItemsView.qml b/applets/systemtray/qml/HiddenItemsView.qml
-index a7e6f96..b064e88 100644
+index a7e6f96..c765958 100644
 --- a/applets/systemtray/qml/HiddenItemsView.qml
 +++ b/applets/systemtray/qml/HiddenItemsView.qml
-@@ -17,6 +17,7 @@ PlasmaComponents3.ScrollView {
+@@ -12,11 +12,13 @@ import QtQuick
+ import org.kde.kirigami as Kirigami
+ import org.kde.plasma.components as PlasmaComponents3
+ import org.kde.plasma.extras as PlasmaExtras
++import org.kde.plasma.plasmoid
+ 
+ PlasmaComponents3.ScrollView {
      id: hiddenTasksView
  
      property alias layout: hiddenTasks
@@ -472,7 +522,30 @@ index a7e6f96..b064e88 100644
  
      hoverEnabled: true
      background: null
-@@ -52,7 +53,7 @@ PlasmaComponents3.ScrollView {
+@@ -24,7 +26,12 @@ PlasmaComponents3.ScrollView {
+     GridView {
+         id: hiddenTasks
+ 
+-        readonly property int columns: 2
++        // Names hidden: compact icon grid, names shown as tooltips.
++        readonly property bool iconGrid: !Plasmoid.configuration.showPopupLabels
++        readonly property int iconCellLength: Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing * 2
++        readonly property int columns: iconGrid
++            ? Math.max(1, Math.floor(hiddenTasksView.availableWidth / iconCellLength))
++            : 2
+         readonly property int minimumColumns: 4
+ 
+         // Keep these in sync with ItemLoader.qml
+@@ -42,7 +49,7 @@ PlasmaComponents3.ScrollView {
+         }
+ 
+         cellWidth: Math.floor(hiddenTasksView.availableWidth / columns)
+-        cellHeight: delegateHeight
++        cellHeight: iconGrid ? cellWidth : delegateHeight
+ 
+         currentIndex: -1
+         highlight: PlasmaExtras.Highlight {}
+@@ -52,7 +59,7 @@ PlasmaComponents3.ScrollView {
  
          readonly property int itemCount: model.count
  
@@ -507,11 +580,46 @@ index 72ebc1c..63371bc 100644
 -}
 +
 +    }
+diff --git a/applets/systemtray/qml/PlasmoidItem.qml b/applets/systemtray/qml/PlasmoidItem.qml
+index bbefd00..ca40eac 100644
+--- a/applets/systemtray/qml/PlasmoidItem.qml
++++ b/applets/systemtray/qml/PlasmoidItem.qml
+@@ -21,11 +21,11 @@ AbstractItem {
+     text: applet?.Plasmoid.title ?? ""
+ 
+     itemId: applet?.Plasmoid.pluginName ?? ""
+-    mainText: applet && (inVisibleLayout || (applet.toolTipMainText && applet.toolTipMainText != text)) ? applet.toolTipMainText : ""
++    mainText: applet && (iconOnly || (applet.toolTipMainText && applet.toolTipMainText != text)) ? applet.toolTipMainText : ""
+     subText: applet?.toolTipSubText ?? ""
+     mainItem: applet?.toolTipItem ?? null
+     textFormat: applet?.toolTipTextFormat ?? 0 /* Text.AutoText, the default value */
+-    active: inVisibleLayout || (systemTrayState.activeApplet !== applet && (text != mainText || subText.length > 0))
++    active: iconOnly || (systemTrayState.activeApplet !== applet && (text != mainText || subText.length > 0))
+ 
+     // FIXME: Use an input type agnostic way to activate whatever the primary
+     // action of a plasmoid is supposed to be, even if it's just expanding the
+diff --git a/applets/systemtray/qml/StatusNotifierItem.qml b/applets/systemtray/qml/StatusNotifierItem.qml
+index d5c6c1c..638753a 100644
+--- a/applets/systemtray/qml/StatusNotifierItem.qml
++++ b/applets/systemtray/qml/StatusNotifierItem.qml
+@@ -17,10 +17,10 @@ AbstractItem {
+ 
+     itemId: model?.Id ?? ""
+     text: model?.Title || model?.ToolTipTitle || ""
+-    mainText: inVisibleLayout || (model?.ToolTipTitle !== "" && model?.ToolTipTitle !== text) ? model?.ToolTipTitle ?? "" : ""
++    mainText: iconOnly || (model?.ToolTipTitle !== "" && model?.ToolTipTitle !== text) ? model?.ToolTipTitle ?? "" : ""
+     subText: model?.ToolTipSubTitle ?? ""
+     textFormat: Text.AutoText
+-    active: inVisibleLayout || text != mainText || subText.length > 0
++    active: iconOnly || text != mainText || subText.length > 0
+ 
+     Kirigami.Icon {
+         id: iconItem
 diff --git a/applets/systemtray/qml/main.qml b/applets/systemtray/qml/main.qml
-index 8e56f1f..957cfae 100644
+index 8e56f1f..1d18950 100644
 --- a/applets/systemtray/qml/main.qml
 +++ b/applets/systemtray/qml/main.qml
-@@ -20,6 +20,20 @@ import org.kde.plasma.plasmoid
+@@ -20,6 +20,45 @@ import org.kde.plasma.plasmoid
  ContainmentItem {
      id: root
  
@@ -528,11 +636,36 @@ index 8e56f1f..957cfae 100644
 +        pendingVisibleBefore = false;
 +    }
 +
++    // Resolve a drop point (in tasksGrid coordinates) to a target item and a
++    // before/after flag in *model* order. Uses GridView.indexAt so that
++    // mirrored layouts (RTL locale or "Reverse icon order") and bottom-to-top
++    // vertical layouts resolve to the item actually under the pointer.
++    function visibleDropTarget(x: real, y: real): var {
++        const idx = tasksGrid.indexAt(x + tasksGrid.contentX, y + tasksGrid.contentY);
++        if (idx < 0) {
++            return null;
++        }
++        const item = tasksGrid.itemAtIndex(idx);
++        const id = item?.model?.itemId ?? "";
++        if (!id) {
++            return null;
++        }
++        const p = item.mapFromItem(tasksGrid, x, y);
++        let before = vertical ? p.y < item.height / 2 : p.x < item.width / 2;
++        if (!vertical && tasksGrid.effectiveLayoutDirection === Qt.RightToLeft) {
++            before = !before;
++        }
++        if (vertical && tasksGrid.verticalLayoutDirection === GridView.BottomToTop) {
++            before = !before;
++        }
++        return { id: id, before: before };
++    }
++
 +
      readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
      readonly property bool reverseLayout: Plasmoid.configuration.reverseIconOrder
  
-@@ -36,6 +50,9 @@ ContainmentItem {
+@@ -36,6 +75,9 @@ ContainmentItem {
      readonly property bool oneRowOrColumn: tasksGrid.rowsOrColumns === 1
  
      readonly property alias hiddenModel: hiddenModel
@@ -542,7 +675,7 @@ index 8e56f1f..957cfae 100644
  
      Component.onCompleted: {
          // We need all the plasmoiditems to be there for correct working of shortcuts.
-@@ -87,6 +104,29 @@ ContainmentItem {
+@@ -87,6 +129,29 @@ ContainmentItem {
          }
      }
  
@@ -572,7 +705,7 @@ index 8e56f1f..957cfae 100644
      Instantiator {
          id: hiddenInstantiator
          // It's important that those are inactive at creation time
-@@ -145,6 +185,19 @@ ContainmentItem {
+@@ -145,6 +210,19 @@ ContainmentItem {
  
              /** Extracts the name of the system tray applet in the drag data if present
              * otherwise returns null*/
@@ -592,7 +725,7 @@ index 8e56f1f..957cfae 100644
              function systemTrayAppletName(event) {
                  if (event.mimeData.formats.indexOf("text/x-plasmoidservicename") < 0) {
                      return null;
-@@ -158,12 +211,24 @@ ContainmentItem {
+@@ -158,12 +236,24 @@ ContainmentItem {
              }
  
              onDragEnter: event => {
@@ -617,7 +750,7 @@ index 8e56f1f..957cfae 100644
                  const plasmoidId = systemTrayAppletName(event);
                  if (!plasmoidId) {
                      event.ignore();
-@@ -245,12 +310,132 @@ ContainmentItem {
+@@ -245,12 +335,93 @@ ContainmentItem {
  
                  model: activeModel
  
@@ -680,61 +813,22 @@ index 8e56f1f..957cfae 100644
 +                                                // Capture the semantic target before the visible model changes:
 +                        // Resolve the semantic target while the visible grid still
 +                        // contains only the pre-drop items.
-+                        {
-+                            const sourceItem = event.mimeData.source;
-+                            const sourceWasHidden = sourceItem && sourceItem.inHiddenLayout;
++                        // Resolve the target from the drop event's own position
++                        // (reliable on Wayland), before the visible model changes.
++                        const sourceItem = event.mimeData.source;
++                        const sourceWasHidden = !!(sourceItem && sourceItem.inHiddenLayout);
++                        const local = tasksGrid.mapFromItem(trayReturnDropArea, event.x, event.y);
++                        const target = root.visibleDropTarget(local.x, local.y);
 +
-+                            root.clearPendingVisibleTarget();
++                        // Mark this drag as handled here so the cursor-based
++                        // fallback in onTrayDragFinished is skipped.
++                        root.pendingVisibleItemId = itemId;
++                        root.pendingVisibleTargetId = (target && target.id !== itemId) ? target.id : "";
++                        root.pendingVisibleBefore = target ? target.before : false;
 +
-+                            if (sourceWasHidden && tasksGrid.count > 0) {
-+                                const local = tasksGrid.mapFromItem(
-+                                    trayReturnDropArea, event.x, event.y);
-+
-+                                if (local.x >= 0 && local.y >= 0
-+                                        && local.x < tasksGrid.width
-+                                        && local.y < tasksGrid.height) {
-+                                    let idx;
-+                                    let before;
-+
-+                                    if (!root.vertical) {
-+                                        const col = Math.max(0, Math.min(
-+                                            Math.floor(local.x / tasksGrid.cellWidth),
-+                                            Math.ceil(tasksGrid.count / tasksGrid.rowsOrColumns) - 1
-+                                        ));
-+                                        const row = Math.max(0, Math.min(
-+                                            Math.floor(local.y / tasksGrid.cellHeight),
-+                                            tasksGrid.rowsOrColumns - 1
-+                                        ));
-+                                        idx = col * tasksGrid.rowsOrColumns + row;
-+                                        before = (local.x - col * tasksGrid.cellWidth)
-+                                            < tasksGrid.cellWidth / 2;
-+                                    } else {
-+                                        const row = Math.max(
-+                                            0, Math.floor(local.y / tasksGrid.cellHeight));
-+                                        const col = Math.max(0, Math.min(
-+                                            Math.floor(local.x / tasksGrid.cellWidth),
-+                                            tasksGrid.rowsOrColumns - 1
-+                                        ));
-+                                        idx = row * tasksGrid.rowsOrColumns + col;
-+                                        before = (local.y - row * tasksGrid.cellHeight)
-+                                            < tasksGrid.cellHeight / 2;
-+                                    }
-+
-+                                    idx = Math.max(0, Math.min(idx, tasksGrid.count - 1));
-+                                    const target = tasksGrid.itemAtIndex(idx);
-+                                    const targetId = target?.model?.itemId ?? "";
-+
-+                                    if (targetId && targetId !== itemId) {
-+                                        root.pendingVisibleItemId = itemId;
-+                                        root.pendingVisibleTargetId = targetId;
-+                                        root.pendingVisibleBefore = before;
-+
-+                                    }
-+                                }
-+                            }
++                        if (sourceWasHidden) {
++                            Plasmoid.showTrayItem(itemId);
 +                        }
-+
-+Plasmoid.showTrayItem(itemId);
 +                        event.accept(Qt.MoveAction);
 +
 +                    }
@@ -750,7 +844,7 @@ index 8e56f1f..957cfae 100644
                      // We need to recalculate the stacking order of the z values due to how keyboard navigation works
                      // the tab order depends exclusively from this, so we redo it as the position in the list
                      // ensuring tab navigation focuses the expected items
-@@ -271,14 +456,148 @@ ContainmentItem {
+@@ -271,14 +442,115 @@ ContainmentItem {
              ExpanderArrow {
                  id: expander
  
@@ -840,64 +934,31 @@ index 8e56f1f..957cfae 100644
 +            target: Plasmoid
 +
 +            function onTrayDragFinished(itemId, globalPosition) {
-+                // Apply the previously captured semantic target:
-+                // Numeric indices can shift when showTrayItem() inserts the
-+                // dragged item. The captured target ID does not.
-+                if (root.pendingVisibleItemId === itemId
-+                        && root.pendingVisibleTargetId) {
++                // The drop was handled by trayReturnDropArea: apply the target it
++                // captured from the drop event (IDs survive model changes).
++                if (root.pendingVisibleItemId === itemId) {
 +                    const targetId = root.pendingVisibleTargetId;
 +                    const before = root.pendingVisibleBefore;
-+
-+
 +                    root.clearPendingVisibleTarget();
-+                    Plasmoid.reorderTrayItem(itemId, targetId, before);
++                    if (targetId) {
++                        Plasmoid.reorderTrayItem(itemId, targetId, before);
++                    }
 +                    return;
 +                }
 +
++                // Fallback: cursor position (may be stale during Wayland drags).
 +                const local = tasksGrid.mapFromGlobal(globalPosition.x, globalPosition.y);
-+
-+
 +                if (local.x < 0 || local.y < 0
 +                        || local.x >= tasksGrid.width
 +                        || local.y >= tasksGrid.height
 +                        || tasksGrid.count < 2) {
 +                    return;
 +                }
-+
-+                let idx;
-+                let before;
-+
-+                if (!root.vertical) {
-+                    const col = Math.max(0, Math.min(
-+                        Math.floor(local.x / tasksGrid.cellWidth),
-+                        Math.ceil(tasksGrid.count / tasksGrid.rowsOrColumns) - 1
-+                    ));
-+                    const row = Math.max(0, Math.min(
-+                        Math.floor(local.y / tasksGrid.cellHeight),
-+                        tasksGrid.rowsOrColumns - 1
-+                    ));
-+                    idx = col * tasksGrid.rowsOrColumns + row;
-+                    before = (local.x - col * tasksGrid.cellWidth) < tasksGrid.cellWidth / 2;
-+                } else {
-+                    const row = Math.max(0, Math.floor(local.y / tasksGrid.cellHeight));
-+                    const col = Math.max(0, Math.min(
-+                        Math.floor(local.x / tasksGrid.cellWidth),
-+                        tasksGrid.rowsOrColumns - 1
-+                    ));
-+                    idx = row * tasksGrid.rowsOrColumns + col;
-+                    before = (local.y - row * tasksGrid.cellHeight) < tasksGrid.cellHeight / 2;
-+                }
-+
-+                idx = Math.max(0, Math.min(idx, tasksGrid.count - 1));
-+                const target = tasksGrid.itemAtIndex(idx);
-+                const targetId = target?.model?.itemId ?? "";
-+
-+
-+                if (!targetId || targetId === itemId) {
++                const target = root.visibleDropTarget(local.x, local.y);
++                if (!target || target.id === itemId) {
 +                    return;
 +                }
-+
-+                Plasmoid.reorderTrayItem(itemId, targetId, before);
++                Plasmoid.reorderTrayItem(itemId, target.id, target.before);
              }
          }
  

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Optional icon-only System Tray popup: *Popup: Show item names* in the
+  General settings page (`showPopupLabels`, default on). With names hidden the
+  upper Plasmoid section becomes a compact icon grid, and item names move into
+  tooltips (also for the compact application overflow).
+- `tools/install-dev-build.sh` developer helper for reinstalling a locally
+  rebuilt plugin into an existing managed installation.
+
+### Fixed
+
+- Reordering on the panel landed on the wrong icon when *Direction* (reverse
+  icon order) was enabled or the locale is right-to-left: drop targets were
+  computed left-to-right from cell arithmetic. Targets now come from
+  `GridView.indexAt()` and the before/after half is mirrored as needed
+  (also covers bottom-to-top vertical panels).
+- Panel reordering used `QCursor::pos()` after the drag finished, which can be
+  stale during Wayland drag-and-drop. Drops on the panel now use the drop
+  event's own position.
+- Reordering inside the popup's Plasmoid grid uses `indexAt()` too, so it
+  stays correct with any column count or scroll position.
+- `rebuild-after-plasma-update.sh` accepts any `v6.8.*` tag, matching the
+  installer.
+
+### Verified
+
+- Patch applies, builds and runs on Plasma 6.8.3 (CachyOS, Wayland).
+
 ## 1.0.0
 
 Initial public release, with post-release hardening kept within the 1.0.0 line.
