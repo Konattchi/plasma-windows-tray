@@ -11,7 +11,9 @@
 - Popup sizes itself to its items: *Popup: Size to fit its items* (General
   page, `popupFitContents`, default on). The overview shrinks or grows to fit
   the Plasmoid section and the compact application overflow; opening an
-  applet page restores the normal popup size.
+  applet page restores the normal popup size. With item names hidden the
+  width follows the item count too (up to 8 icons per row, never narrower
+  than the header), and the app overflow packs icons at their natural size.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 
