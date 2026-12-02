@@ -30,6 +30,7 @@
 - Icon-only popup grid no longer collapses to a single full-width cell: the
   cell width no longer depends on the scrollbar-dependent `availableWidth`
   (binding loop).
+- Popup items no longer stay highlighted after the pointer leaves them.
 - `rebuild-after-plasma-update.sh` accepts any `v6.8.*` tag, matching the
   installer.
 

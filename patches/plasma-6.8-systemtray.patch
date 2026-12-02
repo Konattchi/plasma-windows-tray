@@ -28,7 +28,7 @@ index 78e4855..149c4b5 100644
        <label>Whether the popup should remain open when another window is activated</label>
        <default>false</default>
 diff --git a/applets/systemtray/qml/AbstractItem.qml b/applets/systemtray/qml/AbstractItem.qml
-index 007e62c..a622d9e 100644
+index 007e62c..a86e62e 100644
 --- a/applets/systemtray/qml/AbstractItem.qml
 +++ b/applets/systemtray/qml/AbstractItem.qml
 @@ -11,6 +11,8 @@ pragma ComponentBehavior: Bound
@@ -64,7 +64,7 @@ index 007e62c..a622d9e 100644
      readonly property bool inVisibleLayout: effectiveStatus === PlasmaCore.Types.ActiveStatus
  
      property bool effectivePressed: false
-@@ -57,44 +69,103 @@ PlasmaCore.ToolTipArea {
+@@ -57,44 +69,112 @@ PlasmaCore.ToolTipArea {
                  || abstractItem.status === PlasmaCore.Types.RequiresAttentionStatus)
              && Kirigami.Units.longDuration > 0
      }
@@ -86,13 +86,6 @@ index 007e62c..a622d9e 100644
 +            }
 +
 +            trayDragWasActive = false;
-+
-+
-+            Plasmoid.finishTrayDrag(draggedTrayItemId);
-+            draggedTrayItemId = "";
-+        }
-+
-+
  
 -    MouseArea {
 -        id: mouseArea
@@ -101,6 +94,13 @@ index 007e62c..a622d9e 100644
 -        // so that it can receive hover events while the mouse is over an applet,
 -        // but below them on regular systray, so collapsing works
 -        z: abstractItem.inHiddenLayout ? 1 : 0
++
++            Plasmoid.finishTrayDrag(draggedTrayItemId);
++            draggedTrayItemId = "";
++        }
++
++
++
 +        id: kdeOverflowDragArea
          anchors.fill: abstractItem
 -        hoverEnabled: true
@@ -170,6 +170,15 @@ index 007e62c..a622d9e 100644
 -        onPressAndHold: mouse => {
 -            if (mouse.button === Qt.LeftButton) {
 -                abstractItem.contextMenu(mouse)
++            // Drop the hover highlight when the pointer leaves the item, so it
++            // does not stay on the last hovered icon. Keyboard navigation still
++            // sets currentIndex itself.
++            onExited: if (abstractItem.inHiddenLayout) {
++                const targetLayout = abstractItem.compactMode ? root.compactHiddenLayout : root.hiddenLayout;
++                if (targetLayout && targetLayout.currentIndex === abstractItem.index) {
++                    targetLayout.currentIndex = -1;
++                }
++            }
 +            onClicked: mouse => { abstractItem.clicked(mouse) }
 +            onPressed: mouse => {
 +                if (abstractItem.inHiddenLayout) {
@@ -201,7 +210,7 @@ index 007e62c..a622d9e 100644
          }
      }
  
-@@ -165,7 +236,9 @@ PlasmaCore.ToolTipArea {
+@@ -165,7 +245,9 @@ PlasmaCore.ToolTipArea {
  
              property alias container: abstractItem
              property alias inVisibleLayout: abstractItem.inVisibleLayout
@@ -212,7 +221,7 @@ index 007e62c..a622d9e 100644
  
              Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
              implicitWidth: root.vertical && abstractItem.inVisibleLayout ? abstractItem.width : size
-@@ -177,7 +250,7 @@ PlasmaCore.ToolTipArea {
+@@ -177,7 +259,7 @@ PlasmaCore.ToolTipArea {
              Layout.fillWidth: true
              maximumLineCount: abstractItem.maxTextLines
  
