@@ -1,5 +1,5 @@
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..9f7ec0d 100644
+index 78e4855..3636685 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,7 +12,7 @@ index 78e4855..9f7ec0d 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,18 @@
+@@ -41,6 +44,30 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
@@ -28,11 +28,23 @@ index 78e4855..9f7ec0d 100644
 +      <label>Width of each application icon cell in the popup's overflow row when the popup is icon-only and sized to its items: 0 = compact, 1 = medium (matches the widget grid), 2 = wide (matches the names layout).</label>
 +      <default>1</default>
 +    </entry>
++    <entry name="iconColorMode" type="int">
++      <label>Tint for monochrome (symbolic) tray icons: 0 = theme default, 1 = accent color, 2 = custom color (iconColor).</label>
++      <default>0</default>
++    </entry>
++    <entry name="iconColor" type="Color">
++      <label>Custom tint for monochrome tray icons, used when iconColorMode is 2.</label>
++      <default>#3daee9</default>
++    </entry>
++    <entry name="colorAppIcons" type="bool">
++      <label>Whether application tray icons (StatusNotifier items such as Steam or Discord) show the application's full-color icon instead of the monochrome tray icon the application provides.</label>
++      <default>false</default>
++    </entry>
      <entry name="pin" type="Bool">
        <label>Whether the popup should remain open when another window is activated</label>
        <default>false</default>
 diff --git a/applets/systemtray/qml/AbstractItem.qml b/applets/systemtray/qml/AbstractItem.qml
-index 007e62c..a86e62e 100644
+index 007e62c..3bb4746 100644
 --- a/applets/systemtray/qml/AbstractItem.qml
 +++ b/applets/systemtray/qml/AbstractItem.qml
 @@ -11,6 +11,8 @@ pragma ComponentBehavior: Bound
@@ -214,8 +226,19 @@ index 007e62c..a86e62e 100644
          }
      }
  
-@@ -165,7 +245,9 @@ PlasmaCore.ToolTipArea {
+@@ -163,9 +243,20 @@ PlasmaCore.ToolTipArea {
+                 }
+             }
  
++            // Optional tint: symbolic icons (and Plasma SVG icons using the
++            // ColorScheme-Text class) are recolored from Kirigami.Theme, which
++            // reparented applet compact representations inherit from here.
++            readonly property int tintMode: Plasmoid.configuration.iconColorMode
++            Kirigami.Theme.inherit: tintMode === 0
++            Kirigami.Theme.textColor: tintMode === 1 ? root.accentColor
++                : tintMode === 2 ? Plasmoid.configuration.iconColor
++                : root.Kirigami.Theme.textColor
++
              property alias container: abstractItem
              property alias inVisibleLayout: abstractItem.inVisibleLayout
 -            readonly property int size: abstractItem.inVisibleLayout ? root.itemSize : Kirigami.Units.iconSizes.medium
@@ -225,7 +248,7 @@ index 007e62c..a86e62e 100644
  
              Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
              implicitWidth: root.vertical && abstractItem.inVisibleLayout ? abstractItem.width : size
-@@ -177,7 +259,7 @@ PlasmaCore.ToolTipArea {
+@@ -177,7 +268,7 @@ PlasmaCore.ToolTipArea {
              Layout.fillWidth: true
              maximumLineCount: abstractItem.maxTextLines
  
@@ -235,20 +258,38 @@ index 007e62c..a86e62e 100644
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
 diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
-index 043a621..93a03fa 100644
+index 043a621..4ff0c42 100644
 --- a/applets/systemtray/qml/ConfigGeneral.qml
 +++ b/applets/systemtray/qml/ConfigGeneral.qml
-@@ -32,6 +32,9 @@ KCMUtils.ScrollViewKCM {
+@@ -32,6 +32,12 @@ KCMUtils.ScrollViewKCM {
      property bool cfg_scaleIconsToFit
      property int cfg_iconSpacing
      property bool cfg_reverseIconOrder
 +    property bool cfg_showPopupLabels
 +    property bool cfg_popupFitContents
 +    property int cfg_appIconSpacing
++    property bool cfg_colorAppIcons
++    property int cfg_iconColorMode
++    property color cfg_iconColor
      property bool cfg_showAllItems
      property list<string> cfg_shownItems: []
      property list<string> cfg_hiddenItems: []
-@@ -308,6 +311,35 @@ KCMUtils.ScrollViewKCM {
+@@ -231,6 +237,14 @@ KCMUtils.ScrollViewKCM {
+                 }
+             }
+ 
++            QQC2.CheckBox {
++                text: i18nc("@option:check", "Use full-color app icons")
++                checked: iconsPage.cfg_colorAppIcons
++                onToggled: iconsPage.cfg_colorAppIcons = checked
++                QQC2.ToolTip.visible: hovered
++                QQC2.ToolTip.text: i18nc("@info:tooltip", "Show apps such as Steam or Discord with their normal colored icon instead of their one-color tray icon")
++            }
++
+             QQC2.ComboBox {
+                 id: spacingChooser
+ 
+@@ -308,6 +322,61 @@ KCMUtils.ScrollViewKCM {
                  textFormat: Text.PlainText
                  font: Kirigami.Theme.smallFont
              }
@@ -280,6 +321,32 @@ index 043a621..93a03fa 100644
 +                ]
 +                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_appIconSpacing))
 +                onActivated: iconsPage.cfg_appIconSpacing = currentValue
++            }
++
++            RowLayout {
++                Kirigami.FormData.label: i18nc("@label:listbox tint for monochrome tray icons", "Icon color:")
++                spacing: Kirigami.Units.smallSpacing
++
++                QQC2.ComboBox {
++                    Layout.preferredWidth: formLayout.maxComboboxWidth
++                    textRole: "text"
++                    valueRole: "value"
++                    model: [
++                        { "text": i18nc("@item:inlistbox icon color", "Theme default"), "value": 0 },
++                        { "text": i18nc("@item:inlistbox icon color", "Accent color"), "value": 1 },
++                        { "text": i18nc("@item:inlistbox icon color", "Custom"), "value": 2 },
++                    ]
++                    currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_iconColorMode))
++                    onActivated: iconsPage.cfg_iconColorMode = currentValue
++                }
++
++                KQC.ColorButton {
++                    visible: iconsPage.cfg_iconColorMode === 2
++                    color: iconsPage.cfg_iconColor
++                    showAlphaChannel: false
++                    dialogTitle: i18nc("@title:window", "Tray Icon Color")
++                    onAccepted: newColor => iconsPage.cfg_iconColor = newColor
++                }
 +            }
          }
      }
@@ -709,10 +776,10 @@ index bbefd00..ca40eac 100644
      // FIXME: Use an input type agnostic way to activate whatever the primary
      // action of a plasmoid is supposed to be, even if it's just expanding the
 diff --git a/applets/systemtray/qml/StatusNotifierItem.qml b/applets/systemtray/qml/StatusNotifierItem.qml
-index d5c6c1c..638753a 100644
+index d5c6c1c..85394cc 100644
 --- a/applets/systemtray/qml/StatusNotifierItem.qml
 +++ b/applets/systemtray/qml/StatusNotifierItem.qml
-@@ -17,10 +17,10 @@ AbstractItem {
+@@ -17,10 +17,15 @@ AbstractItem {
  
      itemId: model?.Id ?? ""
      text: model?.Title || model?.ToolTipTitle || ""
@@ -722,14 +789,29 @@ index d5c6c1c..638753a 100644
      textFormat: Text.AutoText
 -    active: inVisibleLayout || text != mainText || subText.length > 0
 +    active: iconOnly || text != mainText || subText.length > 0
++
++    // Optional full-color application icon instead of a monochrome tray icon.
++    readonly property string colorSource: Plasmoid.configuration.colorAppIcons
++        ? Plasmoid.colorAppIcon(model?.Id ?? "", model?.IconName ?? "", model?.Title ?? "")
++        : ""
  
      Kirigami.Icon {
          id: iconItem
+@@ -36,6 +41,9 @@ AbstractItem {
+                     return taskIcon.model.AttentionIconName
+                 }
+             }
++            if (taskIcon.colorSource) {
++                return taskIcon.colorSource
++            }
+             return taskIcon.model?.Icon || taskIcon.model?.IconName || ""
+         }
+         active: taskIcon.containsMouse
 diff --git a/applets/systemtray/qml/main.qml b/applets/systemtray/qml/main.qml
-index 8e56f1f..1d18950 100644
+index 8e56f1f..3b0037b 100644
 --- a/applets/systemtray/qml/main.qml
 +++ b/applets/systemtray/qml/main.qml
-@@ -20,6 +20,45 @@ import org.kde.plasma.plasmoid
+@@ -20,8 +20,49 @@ import org.kde.plasma.plasmoid
  ContainmentItem {
      id: root
  
@@ -774,8 +856,12 @@ index 8e56f1f..1d18950 100644
 +
      readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
      readonly property bool reverseLayout: Plasmoid.configuration.reverseIconOrder
++    // System accent color, for the "Accent color" icon tint.
++    readonly property color accentColor: Kirigami.Theme.highlightColor
  
-@@ -36,6 +75,9 @@ ContainmentItem {
+     Layout.minimumWidth: vertical ? Kirigami.Units.iconSizes.small : mainLayout.implicitWidth + Kirigami.Units.smallSpacing
+     Layout.minimumHeight: vertical ? mainLayout.implicitHeight + Kirigami.Units.smallSpacing : Kirigami.Units.iconSizes.small
+@@ -36,6 +77,9 @@ ContainmentItem {
      readonly property bool oneRowOrColumn: tasksGrid.rowsOrColumns === 1
  
      readonly property alias hiddenModel: hiddenModel
@@ -785,7 +871,7 @@ index 8e56f1f..1d18950 100644
  
      Component.onCompleted: {
          // We need all the plasmoiditems to be there for correct working of shortcuts.
-@@ -87,6 +129,29 @@ ContainmentItem {
+@@ -87,6 +131,29 @@ ContainmentItem {
          }
      }
  
@@ -815,7 +901,7 @@ index 8e56f1f..1d18950 100644
      Instantiator {
          id: hiddenInstantiator
          // It's important that those are inactive at creation time
-@@ -145,6 +210,19 @@ ContainmentItem {
+@@ -145,6 +212,19 @@ ContainmentItem {
  
              /** Extracts the name of the system tray applet in the drag data if present
              * otherwise returns null*/
@@ -835,7 +921,7 @@ index 8e56f1f..1d18950 100644
              function systemTrayAppletName(event) {
                  if (event.mimeData.formats.indexOf("text/x-plasmoidservicename") < 0) {
                      return null;
-@@ -158,12 +236,24 @@ ContainmentItem {
+@@ -158,12 +238,24 @@ ContainmentItem {
              }
  
              onDragEnter: event => {
@@ -860,7 +946,7 @@ index 8e56f1f..1d18950 100644
                  const plasmoidId = systemTrayAppletName(event);
                  if (!plasmoidId) {
                      event.ignore();
-@@ -245,12 +335,93 @@ ContainmentItem {
+@@ -245,12 +337,93 @@ ContainmentItem {
  
                  model: activeModel
  
@@ -954,7 +1040,7 @@ index 8e56f1f..1d18950 100644
                      // We need to recalculate the stacking order of the z values due to how keyboard navigation works
                      // the tab order depends exclusively from this, so we redo it as the position in the list
                      // ensuring tab navigation focuses the expected items
-@@ -271,14 +442,115 @@ ContainmentItem {
+@@ -271,14 +444,115 @@ ContainmentItem {
              ExpanderArrow {
                  id: expander
  
@@ -1159,7 +1245,7 @@ index 1cca2c7..9575967 100644
 +    QPointer<SystemTraySettings> m_settings;
  };
 diff --git a/applets/systemtray/systemtray.cpp b/applets/systemtray/systemtray.cpp
-index 4c1db7a..6dfe71c 100644
+index 4c1db7a..49a720b 100644
 --- a/applets/systemtray/systemtray.cpp
 +++ b/applets/systemtray/systemtray.cpp
 @@ -18,6 +18,7 @@
@@ -1170,7 +1256,18 @@ index 4c1db7a..6dfe71c 100644
  #include <QMenu>
  #include <QMetaMethod>
  #include <QMetaObject>
-@@ -355,6 +356,21 @@ QPointF SystemTray::popupPosition(QQuickItem *visualParent, int x, int y)
+@@ -32,6 +33,10 @@
+ #include <Plasma/Corona>
+ #include <Plasma/PluginLoader>
+ 
++#include <KApplicationTrader>
++#include <KService>
++#include <QIcon>
++
+ #include <KAcceleratorManager>
+ #include <KActionCollection>
+ #include <KSharedConfig>
+@@ -355,6 +360,21 @@ QPointF SystemTray::popupPosition(QQuickItem *visualParent, int x, int y)
      return QPoint();
  }
  
@@ -1192,7 +1289,7 @@ index 4c1db7a..6dfe71c 100644
  bool SystemTray::isSystemTrayApplet(const QString &appletId)
  {
      if (m_plasmoidRegistry) {
-@@ -397,7 +413,7 @@ SystemTrayModel *SystemTray::systemTrayModel()
+@@ -397,7 +417,7 @@ SystemTrayModel *SystemTray::systemTrayModel()
  QAbstractItemModel *SystemTray::sortedSystemTrayModel()
  {
      if (!m_sortedSystemTrayModel) {
@@ -1201,7 +1298,7 @@ index 4c1db7a..6dfe71c 100644
          m_sortedSystemTrayModel->setSourceModel(systemTrayModel());
      }
      return m_sortedSystemTrayModel;
-@@ -406,7 +422,7 @@ QAbstractItemModel *SystemTray::sortedSystemTrayModel()
+@@ -406,7 +426,7 @@ QAbstractItemModel *SystemTray::sortedSystemTrayModel()
  QAbstractItemModel *SystemTray::configSystemTrayModel()
  {
      if (!m_configSystemTrayModel) {
@@ -1210,7 +1307,7 @@ index 4c1db7a..6dfe71c 100644
          m_configSystemTrayModel->setSourceModel(systemTrayModel());
      }
      return m_configSystemTrayModel;
-@@ -592,6 +608,52 @@ void SystemTray::scroll(const QString &service, int delta, const QString &direct
+@@ -592,6 +612,108 @@ void SystemTray::scroll(const QString &service, int delta, const QString &direct
      source->scroll(delta, direction);
  }
  
@@ -1260,11 +1357,67 @@ index 4c1db7a..6dfe71c 100644
 +    m_settings->setItemOrder(order);
 +}
 +
++QString SystemTray::colorAppIcon(const QString &id, const QString &iconName, const QString &title)
++{
++    const QString key = id + QLatin1Char('\n') + iconName + QLatin1Char('\n') + title;
++    const auto cached = m_colorAppIconCache.constFind(key);
++    if (cached != m_colorAppIconCache.cend()) {
++        return *cached;
++    }
++
++    QString result;
++    auto usable = [](const QString &name) {
++        return !name.isEmpty() && QIcon::hasThemeIcon(name);
++    };
++
++    // 1. The application's own desktop entry icon.
++    KService::Ptr service;
++    for (const QString &candidate : {id, id.toLower(), title.toLower()}) {
++        if (!candidate.isEmpty() && (service = KService::serviceByDesktopName(candidate))) {
++            break;
++        }
++    }
++    if (!service && !id.isEmpty()) {
++        const KService::List matches = KApplicationTrader::query([&id, &title](const KService::Ptr &s) {
++            const QString wmClass = s->property<QString>(QStringLiteral("StartupWMClass"));
++            return (!wmClass.isEmpty() && wmClass.compare(id, Qt::CaseInsensitive) == 0)
++                || (!title.isEmpty() && s->name().compare(title, Qt::CaseInsensitive) == 0);
++        });
++        if (!matches.isEmpty()) {
++            service = matches.constFirst();
++        }
++    }
++    if (service && usable(service->icon())) {
++        result = service->icon();
++    }
++
++    // 2. The tray icon name without monochrome/tray suffixes.
++    if (result.isEmpty() && !iconName.isEmpty()) {
++        static const QStringList suffixes = {
++            QStringLiteral("_tray_mono"), QStringLiteral("-tray-mono"), QStringLiteral("-symbolic"),
++            QStringLiteral("_tray"),      QStringLiteral("-tray"),      QStringLiteral("-panel"),
++            QStringLiteral("-indicator"), QStringLiteral("_mono"),      QStringLiteral("-mono"),
++        };
++        for (const QString &suffix : suffixes) {
++            if (iconName.endsWith(suffix, Qt::CaseInsensitive)) {
++                const QString base = iconName.chopped(suffix.size());
++                if (usable(base)) {
++                    result = base;
++                    break;
++                }
++            }
++        }
++    }
++
++    m_colorAppIconCache.insert(key, result);
++    return result;
++}
++
  K_PLUGIN_CLASS_WITH_JSON(SystemTray, "metadata.json")
  
  #include "systemtray.moc"
 diff --git a/applets/systemtray/systemtray.h b/applets/systemtray/systemtray.h
-index 4bc2a90..f763fce 100644
+index 4bc2a90..8735fba 100644
 --- a/applets/systemtray/systemtray.h
 +++ b/applets/systemtray/systemtray.h
 @@ -55,6 +55,8 @@ public:
@@ -1276,7 +1429,7 @@ index 4bc2a90..f763fce 100644
  
      /**
       * @brief isSystemTrayApplet checks if applet is allowed in the System Tray
-@@ -78,6 +80,13 @@ public:
+@@ -78,6 +80,22 @@ public:
  
      Q_INVOKABLE void scroll(const QString &service, int delta, const QString &direction);
  
@@ -1284,12 +1437,29 @@ index 4bc2a90..f763fce 100644
 +    Q_INVOKABLE void hideTrayItem(const QString &itemId);
 +    Q_INVOKABLE void reorderTrayItem(const QString &itemId, const QString &targetItemId, bool before);
 +
++    /**
++     * Full-color icon name for an application tray item (StatusNotifier),
++     * e.g. "steam" for Steam's monochrome "steam_tray_mono". Looks up the
++     * app's desktop entry by id/name/StartupWMClass, then tries the tray icon
++     * name without monochrome suffixes. Returns an empty string if nothing
++     * suitable is found, so the caller keeps the app-provided icon.
++     */
++    Q_INVOKABLE QString colorAppIcon(const QString &id, const QString &iconName, const QString &title);
++
 +Q_SIGNALS:
 +    void trayDragFinished(const QString &itemId, const QPointF &globalPosition);
 +
  private Q_SLOTS:
      // synchronizes with configuration and deletes not allowed applets
      void onEnabledAppletsChanged();
+@@ -96,6 +114,7 @@ private:
+     bool m_xwaylandClientsScale = true;
+ 
+     QPointer<SystemTraySettings> m_settings;
++    QHash<QString, QString> m_colorAppIconCache;
+     QPointer<PlasmoidRegistry> m_plasmoidRegistry;
+     bool m_registryInitialized = false;
+ 
 diff --git a/applets/systemtray/systemtraysettings.cpp b/applets/systemtray/systemtraysettings.cpp
 index 059853a..1c541ec 100644
 --- a/applets/systemtray/systemtraysettings.cpp

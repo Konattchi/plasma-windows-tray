@@ -17,6 +17,11 @@
 - *App icon spacing* (General page, `appIconSpacing`): Compact, Medium
   (default, lines up with the widget grid) or Wide (the names-layout cell
   width) for the app overflow row in the icon-only, size-to-fit popup.
+- *Use full-color app icons* (General page, `colorAppIcons`, default off):
+  application tray items such as Steam or Discord show the app's normal
+  colored icon (from its desktop entry, or the tray icon name without a
+  `_tray_mono`/`-symbolic`-style suffix) instead of a one-color tray icon.
+  Attention icons are still honoured; items without a match keep their icon.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 
