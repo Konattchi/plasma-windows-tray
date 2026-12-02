@@ -8,6 +8,10 @@
   General settings page (`showPopupLabels`, default on). With names hidden the
   upper Plasmoid section becomes a compact icon grid, and item names move into
   tooltips (also for the compact application overflow).
+- Popup sizes itself to its items: *Popup: Size to fit its items* (General
+  page, `popupFitContents`, default on). The overview shrinks or grows to fit
+  the Plasmoid section and the compact application overflow; opening an
+  applet page restores the normal popup size.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 
@@ -23,6 +27,9 @@
   event's own position.
 - Reordering inside the popup's Plasmoid grid uses `indexAt()` too, so it
   stays correct with any column count or scroll position.
+- Icon-only popup grid no longer collapses to a single full-width cell: the
+  cell width no longer depends on the scrollbar-dependent `availableWidth`
+  (binding loop).
 - `rebuild-after-plasma-update.sh` accepts any `v6.8.*` tag, matching the
   installer.
 

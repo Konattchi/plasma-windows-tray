@@ -1,5 +1,5 @@
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..aa260d1 100644
+index 78e4855..149c4b5 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,12 +12,16 @@ index 78e4855..aa260d1 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,10 @@
+@@ -41,6 +44,14 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
 +    <entry name="showPopupLabels" type="bool">
 +      <label>Whether to show item names next to icons in the System Tray popup. If false, the popup shows a compact icon grid and names appear as tooltips.</label>
++      <default>true</default>
++    </entry>
++    <entry name="popupFitContents" type="bool">
++      <label>Whether the System Tray popup overview shrinks or grows to fit the items it contains, instead of using a fixed size.</label>
 +      <default>true</default>
 +    </entry>
      <entry name="pin" type="Bool">
@@ -218,18 +222,19 @@ index 007e62c..a622d9e 100644
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
 diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
-index 043a621..5c721d9 100644
+index 043a621..3fe22da 100644
 --- a/applets/systemtray/qml/ConfigGeneral.qml
 +++ b/applets/systemtray/qml/ConfigGeneral.qml
-@@ -32,6 +32,7 @@ KCMUtils.ScrollViewKCM {
+@@ -32,6 +32,8 @@ KCMUtils.ScrollViewKCM {
      property bool cfg_scaleIconsToFit
      property int cfg_iconSpacing
      property bool cfg_reverseIconOrder
 +    property bool cfg_showPopupLabels
++    property bool cfg_popupFitContents
      property bool cfg_showAllItems
      property list<string> cfg_shownItems: []
      property list<string> cfg_hiddenItems: []
-@@ -308,6 +309,13 @@ KCMUtils.ScrollViewKCM {
+@@ -308,6 +310,19 @@ KCMUtils.ScrollViewKCM {
                  textFormat: Text.PlainText
                  font: Kirigami.Theme.smallFont
              }
@@ -240,11 +245,17 @@ index 043a621..5c721d9 100644
 +                checked: iconsPage.cfg_showPopupLabels
 +                onToggled: iconsPage.cfg_showPopupLabels = checked
 +            }
++
++            QQC2.CheckBox {
++                text: i18nc("@option:check", "Size to fit its items")
++                checked: iconsPage.cfg_popupFitContents
++                onToggled: iconsPage.cfg_popupFitContents = checked
++            }
          }
      }
  
 diff --git a/applets/systemtray/qml/ExpandedRepresentation.qml b/applets/systemtray/qml/ExpandedRepresentation.qml
-index 7e29cb1..cc19907 100644
+index 7e29cb1..99d0120 100644
 --- a/applets/systemtray/qml/ExpandedRepresentation.qml
 +++ b/applets/systemtray/qml/ExpandedRepresentation.qml
 @@ -9,6 +9,8 @@ pragma ComponentBehavior: Bound
@@ -256,15 +267,37 @@ index 7e29cb1..cc19907 100644
  import org.kde.kirigami as Kirigami
  import org.kde.plasma.components as PlasmaComponents
  import org.kde.plasma.core as PlasmaCore
-@@ -22,6 +24,7 @@ Item {
-     Layout.minimumHeight: Kirigami.Units.gridUnit * 24
+@@ -19,9 +21,28 @@ Item {
+     id: popup
+ 
+     Layout.minimumWidth: Kirigami.Units.gridUnit * 24
+-    Layout.minimumHeight: Kirigami.Units.gridUnit * 24
++
++    // Fit-to-contents: in the item overview (no applet open) pin the popup
++    // height to what its items need. AppletPopup applies min/max hints even
++    // when a size was restored from config. Applet pages keep the stock size.
++    readonly property bool fitToContents: Plasmoid.configuration.popupFitContents
++        && !systemTrayState.activeApplet
++    readonly property int fittedHeight: {
++        const spacing = expandedRepresentation.spacing;
++        const upper = hiddenItemsView.layout;
++        const upperRows = upper.count > 0 ? Math.ceil(upper.count / Math.max(1, upper.columns)) : 0;
++        let h = trayHeading.implicitHeight;
++        h += spacing + hiddenItemsView.Layout.topMargin + upperRows * upper.cellHeight;
++        if (compactTrayGrid.visible) {
++            h += spacing + compactTrayGrid.Layout.preferredHeight;
++        }
++        return Math.ceil(Math.max(Kirigami.Units.gridUnit * 6, h + Kirigami.Units.smallSpacing));
++    }
++    Layout.minimumHeight: fitToContents ? fittedHeight : Kirigami.Units.gridUnit * 24
++    Layout.maximumHeight: fitToContents ? fittedHeight : Number.POSITIVE_INFINITY
  
      property alias hiddenLayout: hiddenItemsView.layout
 +    property alias compactHiddenLayout: compactTrayGrid
      property alias plasmoidContainer: container
  
      // Header
-@@ -38,7 +41,138 @@ Item {
+@@ -38,7 +59,138 @@ Item {
          }
      }
  
@@ -403,7 +436,7 @@ index 7e29cb1..cc19907 100644
      ColumnLayout {
          id: expandedRepresentation
          anchors.fill: parent
-@@ -243,8 +377,11 @@ Item {
+@@ -243,8 +395,11 @@ Item {
                  KeyNavigation.left: actionsButton.visible ? actionsButton : actionsButton.KeyNavigation.left
                  KeyNavigation.right: pinButton
  
@@ -417,7 +450,7 @@ index 7e29cb1..cc19907 100644
                  }
                  onClicked: actionsButton.applet.plasmoid.internalAction("configure").trigger();
              }
-@@ -263,18 +400,22 @@ Item {
+@@ -263,18 +418,22 @@ Item {
                  KeyNavigation.left: configureButton.visible ? configureButton : configureButton.KeyNavigation.left
                  KeyNavigation.tab: hiddenItemsView.visible ? hiddenItemsView.layout : container.currentItem?.nextItemInFocusChain() ?? null
  
@@ -443,7 +476,7 @@ index 7e29cb1..cc19907 100644
              visible: !systemTrayState.activeApplet
  
              KeyNavigation.up: pinButton
-@@ -287,6 +428,60 @@ Item {
+@@ -287,6 +446,60 @@ Item {
              }
          }
  
@@ -505,7 +538,7 @@ index 7e29cb1..cc19907 100644
          PlasmoidPopupsContainer {
              id: container
 diff --git a/applets/systemtray/qml/HiddenItemsView.qml b/applets/systemtray/qml/HiddenItemsView.qml
-index a7e6f96..c765958 100644
+index a7e6f96..dceb512 100644
 --- a/applets/systemtray/qml/HiddenItemsView.qml
 +++ b/applets/systemtray/qml/HiddenItemsView.qml
 @@ -12,11 +12,13 @@ import QtQuick
@@ -522,7 +555,7 @@ index a7e6f96..c765958 100644
  
      hoverEnabled: true
      background: null
-@@ -24,7 +26,12 @@ PlasmaComponents3.ScrollView {
+@@ -24,7 +26,16 @@ PlasmaComponents3.ScrollView {
      GridView {
          id: hiddenTasks
  
@@ -530,22 +563,30 @@ index a7e6f96..c765958 100644
 +        // Names hidden: compact icon grid, names shown as tooltips.
 +        readonly property bool iconGrid: !Plasmoid.configuration.showPopupLabels
 +        readonly property int iconCellLength: Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing * 2
++        // In icon-grid mode the cell height depends on the cell width, so the
++        // width must not depend on availableWidth (which shrinks when the
++        // scrollbar appears): reserve a constant scrollbar gutter instead.
++        readonly property int iconGridWidth: hiddenTasksView.width - Kirigami.Units.gridUnit
 +        readonly property int columns: iconGrid
-+            ? Math.max(1, Math.floor(hiddenTasksView.availableWidth / iconCellLength))
++            ? Math.max(1, Math.floor(iconGridWidth / iconCellLength))
 +            : 2
          readonly property int minimumColumns: 4
  
          // Keep these in sync with ItemLoader.qml
-@@ -42,7 +49,7 @@ PlasmaComponents3.ScrollView {
+@@ -41,8 +52,10 @@ PlasmaComponents3.ScrollView {
+             text: i18nc("Some letters with tall characters, ascenders, descenders, etc", "AILlmyjgGJP")
          }
  
-         cellWidth: Math.floor(hiddenTasksView.availableWidth / columns)
+-        cellWidth: Math.floor(hiddenTasksView.availableWidth / columns)
 -        cellHeight: delegateHeight
++        cellWidth: iconGrid
++            ? Math.floor(iconGridWidth / columns)
++            : Math.floor(hiddenTasksView.availableWidth / columns)
 +        cellHeight: iconGrid ? cellWidth : delegateHeight
  
          currentIndex: -1
          highlight: PlasmaExtras.Highlight {}
-@@ -52,7 +59,7 @@ PlasmaComponents3.ScrollView {
+@@ -52,7 +65,7 @@ PlasmaComponents3.ScrollView {
  
          readonly property int itemCount: model.count
  

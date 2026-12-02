@@ -26,6 +26,7 @@ The normal Plasma System Tray popup keeps its built-in Plasma controls at the to
 - Preserve normal clicks, activation, context menus, and applet behavior.
 - Use Plasma's native theme-aware tooltips for the popup header controls.
 - Optional icon-only popup: System Tray Settings → General → *Popup: Show item names*. When unchecked, the popup shows a compact icon grid and item names appear as tooltips.
+- Popup sizes itself to its items (System Tray Settings → General → *Popup: Size to fit its items*, on by default); applet pages keep the normal size.
 - Drop positions follow the item under the pointer, so reordering works with *Direction* (reverse icon order), right-to-left locales and vertical panels.
 
 ## Quick install — Plasma 6.7.x / 6.8.x
