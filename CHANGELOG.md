@@ -14,6 +14,9 @@
   applet page restores the normal popup size. With item names hidden the
   width follows the item count too (up to 8 icons per row, never narrower
   than the header), and the app overflow packs icons at their natural size.
+- *App icon spacing* (General page, `appIconSpacing`): Compact, Medium
+  (default, lines up with the widget grid) or Wide (the names-layout cell
+  width) for the app overflow row in the icon-only, size-to-fit popup.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 

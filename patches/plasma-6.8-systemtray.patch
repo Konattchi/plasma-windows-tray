@@ -1,5 +1,5 @@
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..149c4b5 100644
+index 78e4855..9f7ec0d 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,7 +12,7 @@ index 78e4855..149c4b5 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,14 @@
+@@ -41,6 +44,18 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
@@ -23,6 +23,10 @@ index 78e4855..149c4b5 100644
 +    <entry name="popupFitContents" type="bool">
 +      <label>Whether the System Tray popup overview shrinks or grows to fit the items it contains, instead of using a fixed size.</label>
 +      <default>true</default>
++    </entry>
++    <entry name="appIconSpacing" type="int">
++      <label>Width of each application icon cell in the popup's overflow row when the popup is icon-only and sized to its items: 0 = compact, 1 = medium (matches the widget grid), 2 = wide (matches the names layout).</label>
++      <default>1</default>
 +    </entry>
      <entry name="pin" type="Bool">
        <label>Whether the popup should remain open when another window is activated</label>
@@ -231,19 +235,20 @@ index 007e62c..a86e62e 100644
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
 diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
-index 043a621..3fe22da 100644
+index 043a621..93a03fa 100644
 --- a/applets/systemtray/qml/ConfigGeneral.qml
 +++ b/applets/systemtray/qml/ConfigGeneral.qml
-@@ -32,6 +32,8 @@ KCMUtils.ScrollViewKCM {
+@@ -32,6 +32,9 @@ KCMUtils.ScrollViewKCM {
      property bool cfg_scaleIconsToFit
      property int cfg_iconSpacing
      property bool cfg_reverseIconOrder
 +    property bool cfg_showPopupLabels
 +    property bool cfg_popupFitContents
++    property int cfg_appIconSpacing
      property bool cfg_showAllItems
      property list<string> cfg_shownItems: []
      property list<string> cfg_hiddenItems: []
-@@ -308,6 +310,19 @@ KCMUtils.ScrollViewKCM {
+@@ -308,6 +311,35 @@ KCMUtils.ScrollViewKCM {
                  textFormat: Text.PlainText
                  font: Kirigami.Theme.smallFont
              }
@@ -260,11 +265,27 @@ index 043a621..3fe22da 100644
 +                checked: iconsPage.cfg_popupFitContents
 +                onToggled: iconsPage.cfg_popupFitContents = checked
 +            }
++
++            QQC2.ComboBox {
++                Kirigami.FormData.label: i18nc("@label:listbox", "App icon spacing:")
++                Layout.preferredWidth: formLayout.maxComboboxWidth
++                // Only used by the icon-only popup sized to its items.
++                enabled: !iconsPage.cfg_showPopupLabels && iconsPage.cfg_popupFitContents
++                textRole: "text"
++                valueRole: "value"
++                model: [
++                    { "text": i18nc("@item:inlistbox app icon spacing", "Compact"), "value": 0 },
++                    { "text": i18nc("@item:inlistbox app icon spacing", "Medium"), "value": 1 },
++                    { "text": i18nc("@item:inlistbox app icon spacing", "Wide"), "value": 2 },
++                ]
++                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_appIconSpacing))
++                onActivated: iconsPage.cfg_appIconSpacing = currentValue
++            }
          }
      }
  
 diff --git a/applets/systemtray/qml/ExpandedRepresentation.qml b/applets/systemtray/qml/ExpandedRepresentation.qml
-index 7e29cb1..f5bcd05 100644
+index 7e29cb1..9c5bc30 100644
 --- a/applets/systemtray/qml/ExpandedRepresentation.qml
 +++ b/applets/systemtray/qml/ExpandedRepresentation.qml
 @@ -9,6 +9,8 @@ pragma ComponentBehavior: Bound
@@ -302,7 +323,7 @@ index 7e29cb1..f5bcd05 100644
 +        h += spacing + hiddenItemsView.Layout.topMargin + upperRows * upperCellHeight;
 +        if (compactTrayGrid.count > 0) {
 +            const appColumns = fitWidth
-+                ? Math.max(1, Math.floor(fittedWidth / compactTrayGrid.cellLength))
++                ? Math.max(1, Math.floor(fittedWidth / compactTrayGrid.fitCellWidth))
 +                : compactTrayGrid.columns;
 +            const appRows = Math.min(compactTrayGrid.maximumRows, Math.ceil(compactTrayGrid.count / appColumns));
 +            h += spacing + appRows * compactTrayGrid.cellLength;
@@ -317,7 +338,7 @@ index 7e29cb1..f5bcd05 100644
 +        const upper = hiddenItemsView.layout;
 +        const upperW = Math.min(upper.count, fitMaxColumns) * upper.iconCellLength + upper.scrollGutter;
 +        const appW = compactTrayGrid.count > 0
-+            ? Math.min(compactTrayGrid.count, fitMaxColumns) * compactTrayGrid.cellLength
++            ? Math.min(compactTrayGrid.count, fitMaxColumns) * compactTrayGrid.fitCellWidth
 +            : 0;
 +        const headingW = trayHeading.implicitWidth;
 +        return Math.ceil(Math.max(Kirigami.Units.gridUnit * 10, headingW, upperW, appW));
@@ -511,7 +532,7 @@ index 7e29cb1..f5bcd05 100644
              visible: !systemTrayState.activeApplet
  
              KeyNavigation.up: pinButton
-@@ -287,6 +470,64 @@ Item {
+@@ -287,6 +470,72 @@ Item {
              }
          }
  
@@ -522,8 +543,16 @@ index 7e29cb1..f5bcd05 100644
 +
 +            // Fixed 6 columns spread across the stock-width popup; when the
 +            // popup sizes to its items, pack icons at their natural cell size.
++            // Cell width in fit-width mode, from the appIconSpacing preset.
++            readonly property int fitCellWidth: {
++                switch (Plasmoid.configuration.appIconSpacing) {
++                case 0: return cellLength;                                  // Compact
++                case 2: return Math.round(Kirigami.Units.gridUnit * 24 / 6); // Wide: names-layout cell
++                default: return hiddenItemsView.layout.iconCellLength;     // Medium: widget-grid cell
++                }
++            }
 +            readonly property int columns: popup.fitWidth
-+                ? Math.max(1, Math.floor(width / cellLength))
++                ? Math.max(1, Math.floor(width / fitCellWidth))
 +                : 6
 +            readonly property int maximumRows: 4
 +            readonly property int cellLength: Math.max(root.itemSize, Kirigami.Units.iconSizes.smallMedium)
@@ -544,7 +573,7 @@ index 7e29cb1..f5bcd05 100644
 +
 +            model: root.hiddenApplicationModel
 +
-+            cellWidth: popup.fitWidth ? cellLength : Math.floor(width / columns)
++            cellWidth: popup.fitWidth ? fitCellWidth : Math.floor(width / columns)
 +            cellHeight: cellLength
 +            currentIndex: -1
 +            highlight: PlasmaExtras.Highlight {}
