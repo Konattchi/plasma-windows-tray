@@ -44,7 +44,7 @@ index 78e4855..3636685 100644
        <label>Whether the popup should remain open when another window is activated</label>
        <default>false</default>
 diff --git a/applets/systemtray/qml/AbstractItem.qml b/applets/systemtray/qml/AbstractItem.qml
-index 007e62c..3bb4746 100644
+index 007e62c..250b911 100644
 --- a/applets/systemtray/qml/AbstractItem.qml
 +++ b/applets/systemtray/qml/AbstractItem.qml
 @@ -11,6 +11,8 @@ pragma ComponentBehavior: Bound
@@ -80,7 +80,7 @@ index 007e62c..3bb4746 100644
      readonly property bool inVisibleLayout: effectiveStatus === PlasmaCore.Types.ActiveStatus
  
      property bool effectivePressed: false
-@@ -57,44 +69,112 @@ PlasmaCore.ToolTipArea {
+@@ -57,44 +69,116 @@ PlasmaCore.ToolTipArea {
                  || abstractItem.status === PlasmaCore.Types.RequiresAttentionStatus)
              && Kirigami.Units.longDuration > 0
      }
@@ -94,8 +94,12 @@ index 007e62c..3bb4746 100644
 +            if (dragActive) {
 +                trayDragWasActive = true;
 +                draggedTrayItemId = abstractItem.itemId;
++                Plasmoid.beginTrayDrag();
++                root.trayDragInProgress = true;
 +                return;
 +            }
++            // Clear on the next turn: the DragArea is still on the stack here.
++            Qt.callLater(root.endTrayDragInProgress);
 +
 +            if (!trayDragWasActive) {
 +                return;
@@ -226,7 +230,7 @@ index 007e62c..3bb4746 100644
          }
      }
  
-@@ -163,9 +243,20 @@ PlasmaCore.ToolTipArea {
+@@ -163,9 +247,20 @@ PlasmaCore.ToolTipArea {
                  }
              }
  
@@ -248,7 +252,7 @@ index 007e62c..3bb4746 100644
  
              Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
              implicitWidth: root.vertical && abstractItem.inVisibleLayout ? abstractItem.width : size
-@@ -177,7 +268,7 @@ PlasmaCore.ToolTipArea {
+@@ -177,7 +272,7 @@ PlasmaCore.ToolTipArea {
              Layout.fillWidth: true
              maximumLineCount: abstractItem.maxTextLines
  
@@ -808,10 +812,10 @@ index d5c6c1c..85394cc 100644
          }
          active: taskIcon.containsMouse
 diff --git a/applets/systemtray/qml/main.qml b/applets/systemtray/qml/main.qml
-index 8e56f1f..3b0037b 100644
+index 8e56f1f..de469c9 100644
 --- a/applets/systemtray/qml/main.qml
 +++ b/applets/systemtray/qml/main.qml
-@@ -20,8 +20,49 @@ import org.kde.plasma.plasmoid
+@@ -20,8 +20,69 @@ import org.kde.plasma.plasmoid
  ContainmentItem {
      id: root
  
@@ -854,6 +858,26 @@ index 8e56f1f..3b0037b 100644
 +    }
 +
 +
++    // True while an item is being dragged out of the tray or popup.
++    property bool trayDragInProgress: false
++    property bool filterInvalidatePending: false
++    function endTrayDragInProgress() {
++        trayDragInProgress = false;
++        // The press that started the drag set currentIndex; after the item
++        // left (or joined) a grid that index points at a different item.
++        if (hiddenLayout) {
++            hiddenLayout.currentIndex = -1;
++        }
++        if (compactHiddenLayout) {
++            compactHiddenLayout.currentIndex = -1;
++        }
++        if (filterInvalidatePending) {
++            filterInvalidatePending = false;
++            activeModel.invalidateFilter();
++            hiddenModel.invalidateFilter();
++        }
++    }
++
      readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
      readonly property bool reverseLayout: Plasmoid.configuration.reverseIconOrder
 +    // System accent color, for the "Accent color" icon tint.
@@ -861,7 +885,7 @@ index 8e56f1f..3b0037b 100644
  
      Layout.minimumWidth: vertical ? Kirigami.Units.iconSizes.small : mainLayout.implicitWidth + Kirigami.Units.smallSpacing
      Layout.minimumHeight: vertical ? mainLayout.implicitHeight + Kirigami.Units.smallSpacing : Kirigami.Units.iconSizes.small
-@@ -36,6 +77,9 @@ ContainmentItem {
+@@ -36,6 +97,9 @@ ContainmentItem {
      readonly property bool oneRowOrColumn: tasksGrid.rowsOrColumns === 1
  
      readonly property alias hiddenModel: hiddenModel
@@ -871,7 +895,22 @@ index 8e56f1f..3b0037b 100644
  
      Component.onCompleted: {
          // We need all the plasmoiditems to be there for correct working of shortcuts.
-@@ -87,6 +131,29 @@ ContainmentItem {
+@@ -81,12 +145,42 @@ ContainmentItem {
+         target: systemTrayState
+         function onExpandedChanged() {
+             if (!systemTrayState.expanded) {
+-                activeModel.invalidateFilter();
+-                hiddenModel.invalidateFilter();
++                // Re-filtering rebuilds the popup delegates. Never do that
++                // while a tray drag is running: the drag source would be
++                // destroyed mid-drag and crash plasmashell when it returns.
++                if (root.trayDragInProgress) {
++                    root.filterInvalidatePending = true;
++                } else {
++                    activeModel.invalidateFilter();
++                    hiddenModel.invalidateFilter();
++                }
+             }
          }
      }
  
@@ -901,7 +940,7 @@ index 8e56f1f..3b0037b 100644
      Instantiator {
          id: hiddenInstantiator
          // It's important that those are inactive at creation time
-@@ -145,6 +212,19 @@ ContainmentItem {
+@@ -145,6 +239,19 @@ ContainmentItem {
  
              /** Extracts the name of the system tray applet in the drag data if present
              * otherwise returns null*/
@@ -921,7 +960,7 @@ index 8e56f1f..3b0037b 100644
              function systemTrayAppletName(event) {
                  if (event.mimeData.formats.indexOf("text/x-plasmoidservicename") < 0) {
                      return null;
-@@ -158,12 +238,24 @@ ContainmentItem {
+@@ -158,12 +265,24 @@ ContainmentItem {
              }
  
              onDragEnter: event => {
@@ -946,7 +985,7 @@ index 8e56f1f..3b0037b 100644
                  const plasmoidId = systemTrayAppletName(event);
                  if (!plasmoidId) {
                      event.ignore();
-@@ -245,12 +337,93 @@ ContainmentItem {
+@@ -245,12 +364,93 @@ ContainmentItem {
  
                  model: activeModel
  
@@ -1040,7 +1079,7 @@ index 8e56f1f..3b0037b 100644
                      // We need to recalculate the stacking order of the z values due to how keyboard navigation works
                      // the tab order depends exclusively from this, so we redo it as the position in the list
                      // ensuring tab navigation focuses the expected items
-@@ -271,14 +444,115 @@ ContainmentItem {
+@@ -271,14 +471,115 @@ ContainmentItem {
              ExpanderArrow {
                  id: expander
  
@@ -1158,6 +1197,17 @@ index 8e56f1f..3b0037b 100644
              }
          }
  
+@@ -322,7 +623,9 @@ ContainmentItem {
+                 : PlasmaCore.AppletPopup.AtScreenEdges | PlasmaCore.AppletPopup.AtPanelEdges
+ 
+ 
+-            hideOnWindowDeactivate: !Plasmoid.configuration.pin
++            // Keep the popup open while dragging an item out of it: starting a
++            // drag deactivates the popup window.
++            hideOnWindowDeactivate: !Plasmoid.configuration.pin && !root.trayDragInProgress
+             visible: systemTrayState.expanded
+             appletInterface: root
+ 
 diff --git a/applets/systemtray/sortedsystemtraymodel.cpp b/applets/systemtray/sortedsystemtraymodel.cpp
 index d434928..44e0139 100644
 --- a/applets/systemtray/sortedsystemtraymodel.cpp
@@ -1245,7 +1295,7 @@ index 1cca2c7..9575967 100644
 +    QPointer<SystemTraySettings> m_settings;
  };
 diff --git a/applets/systemtray/systemtray.cpp b/applets/systemtray/systemtray.cpp
-index 4c1db7a..49a720b 100644
+index 4c1db7a..4d69d73 100644
 --- a/applets/systemtray/systemtray.cpp
 +++ b/applets/systemtray/systemtray.cpp
 @@ -18,6 +18,7 @@
@@ -1267,7 +1317,7 @@ index 4c1db7a..49a720b 100644
  #include <KAcceleratorManager>
  #include <KActionCollection>
  #include <KSharedConfig>
-@@ -355,6 +360,21 @@ QPointF SystemTray::popupPosition(QQuickItem *visualParent, int x, int y)
+@@ -355,6 +360,55 @@ QPointF SystemTray::popupPosition(QQuickItem *visualParent, int x, int y)
      return QPoint();
  }
  
@@ -1276,20 +1326,54 @@ index 4c1db7a..49a720b 100644
 +    return QCursor::pos();
 +}
 +
-+void SystemTray::finishTrayDrag(const QString &itemId)
++void SystemTray::beginTrayDrag()
 +{
-+    if (itemId.isEmpty()) {
++    m_trayDragActive = true;
++    m_pendingVisibilityItemId.clear();
++}
++
++void SystemTray::applyPendingTrayVisibility()
++{
++    if (m_trayDragFallbackTimer) {
++        m_trayDragFallbackTimer->stop();
++    }
++    const QString itemId = std::exchange(m_pendingVisibilityItemId, QString());
++    if (itemId.isEmpty() || !m_settings) {
 +        return;
 +    }
++    if (m_pendingVisibilityShow) {
++        m_settings->showItem(itemId);
++    } else {
++        m_settings->hideItem(itemId);
++    }
++}
 +
-+    Q_EMIT trayDragFinished(itemId, QCursor::pos());
++void SystemTray::finishTrayDrag(const QString &itemId)
++{
++    // Called from the drag source's dragActiveChanged handler, i.e. while
++    // DnD.DragArea is still on the stack. Moving the item between models
++    // here would delete that DragArea under its own feet (crash), so apply
++    // the move and the reorder on the next event-loop turn.
++    const QPointF cursor = QCursor::pos();
++    QMetaObject::invokeMethod(
++        this,
++        [this, itemId, cursor]() {
++            m_trayDragActive = false;
++            // Apply a deferred panel <-> popup move first, so order handlers
++            // see the item in its new section.
++            applyPendingTrayVisibility();
++            if (!itemId.isEmpty()) {
++                Q_EMIT trayDragFinished(itemId, cursor);
++            }
++        },
++        Qt::QueuedConnection);
 +}
 +
 +
  bool SystemTray::isSystemTrayApplet(const QString &appletId)
  {
      if (m_plasmoidRegistry) {
-@@ -397,7 +417,7 @@ SystemTrayModel *SystemTray::systemTrayModel()
+@@ -397,7 +451,7 @@ SystemTrayModel *SystemTray::systemTrayModel()
  QAbstractItemModel *SystemTray::sortedSystemTrayModel()
  {
      if (!m_sortedSystemTrayModel) {
@@ -1298,7 +1382,7 @@ index 4c1db7a..49a720b 100644
          m_sortedSystemTrayModel->setSourceModel(systemTrayModel());
      }
      return m_sortedSystemTrayModel;
-@@ -406,7 +426,7 @@ QAbstractItemModel *SystemTray::sortedSystemTrayModel()
+@@ -406,7 +460,7 @@ QAbstractItemModel *SystemTray::sortedSystemTrayModel()
  QAbstractItemModel *SystemTray::configSystemTrayModel()
  {
      if (!m_configSystemTrayModel) {
@@ -1307,7 +1391,7 @@ index 4c1db7a..49a720b 100644
          m_configSystemTrayModel->setSourceModel(systemTrayModel());
      }
      return m_configSystemTrayModel;
-@@ -592,6 +612,108 @@ void SystemTray::scroll(const QString &service, int delta, const QString &direct
+@@ -592,6 +646,140 @@ void SystemTray::scroll(const QString &service, int delta, const QString &direct
      source->scroll(delta, direction);
  }
  
@@ -1317,6 +1401,10 @@ index 4c1db7a..49a720b 100644
 +        return;
 +    }
 +
++    if (m_trayDragActive) {
++        deferTrayVisibility(itemId, true);
++        return;
++    }
 +    m_settings->showItem(itemId);
 +}
 +
@@ -1326,7 +1414,35 @@ index 4c1db7a..49a720b 100644
 +        return;
 +    }
 +
++    if (m_trayDragActive) {
++        deferTrayVisibility(itemId, false);
++        return;
++    }
 +    m_settings->hideItem(itemId);
++}
++
++void SystemTray::deferTrayVisibility(const QString &itemId, bool show)
++{
++    m_pendingVisibilityItemId = itemId;
++    m_pendingVisibilityShow = show;
++    // Safety net: if the drag source never reports the end of the drag,
++    // still apply the move shortly after the drop.
++    if (!m_trayDragFallbackTimer) {
++        m_trayDragFallbackTimer = new QTimer(this);
++        m_trayDragFallbackTimer->setSingleShot(true);
++        m_trayDragFallbackTimer->setInterval(1500);
++        connect(m_trayDragFallbackTimer, &QTimer::timeout, this, [this]() {
++            // Only if the drag really ended without finishTrayDrag();
++            // never mutate the models while a drag is still running.
++            if (QGuiApplication::mouseButtons() != Qt::NoButton) {
++                m_trayDragFallbackTimer->start();
++                return;
++            }
++            m_trayDragActive = false;
++            applyPendingTrayVisibility();
++        });
++    }
++    m_trayDragFallbackTimer->start();
 +}
 +
 +void SystemTray::reorderTrayItem(const QString &itemId, const QString &targetItemId, bool before)
@@ -1417,19 +1533,34 @@ index 4c1db7a..49a720b 100644
  
  #include "systemtray.moc"
 diff --git a/applets/systemtray/systemtray.h b/applets/systemtray/systemtray.h
-index 4bc2a90..8735fba 100644
+index 4bc2a90..6f1cd4c 100644
 --- a/applets/systemtray/systemtray.h
 +++ b/applets/systemtray/systemtray.h
-@@ -55,6 +55,8 @@ public:
+@@ -14,6 +14,7 @@
+ #include <Plasma/Containment>
+ 
+ class QQuickItem;
++class QTimer;
+ 
+ namespace Plasma
+ {
+@@ -55,6 +56,15 @@ public:
       * coordinates
       */
      Q_INVOKABLE QPointF popupPosition(QQuickItem *visualParent, int x, int y);
 +    Q_INVOKABLE QPointF cursorPosition() const;
 +    Q_INVOKABLE void finishTrayDrag(const QString &itemId);
++    /**
++     * Called when a tray drag starts. While a drag runs, show/hideTrayItem()
++     * are deferred until finishTrayDrag(): moving the item between the
++     * visible and hidden models mid-drag destroys the drag source delegate,
++     * which leaves the drag (and pointer grab) dangling until the popup closes.
++     */
++    Q_INVOKABLE void beginTrayDrag();
  
      /**
       * @brief isSystemTrayApplet checks if applet is allowed in the System Tray
-@@ -78,6 +80,22 @@ public:
+@@ -78,6 +88,22 @@ public:
  
      Q_INVOKABLE void scroll(const QString &service, int delta, const QString &direction);
  
@@ -1452,11 +1583,18 @@ index 4bc2a90..8735fba 100644
  private Q_SLOTS:
      // synchronizes with configuration and deletes not allowed applets
      void onEnabledAppletsChanged();
-@@ -96,6 +114,7 @@ private:
+@@ -96,6 +122,14 @@ private:
      bool m_xwaylandClientsScale = true;
  
      QPointer<SystemTraySettings> m_settings;
 +    QHash<QString, QString> m_colorAppIconCache;
++
++    void applyPendingTrayVisibility();
++    void deferTrayVisibility(const QString &itemId, bool show);
++    bool m_trayDragActive = false;
++    QString m_pendingVisibilityItemId;
++    bool m_pendingVisibilityShow = false;
++    QTimer *m_trayDragFallbackTimer = nullptr;
      QPointer<PlasmoidRegistry> m_plasmoidRegistry;
      bool m_registryInitialized = false;
  

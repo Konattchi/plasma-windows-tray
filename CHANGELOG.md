@@ -41,6 +41,14 @@
   cell width no longer depends on the scrollbar-dependent `availableWidth`
   (binding loop).
 - Popup items no longer stay highlighted after the pointer leaves them.
+- Dragging between the panel and the popup no longer leaves the tray stuck
+  (stale icon on the panel, hover dead until the popup was reopened) or
+  crashes plasmashell. Starting a drag deactivated the popup, which collapsed
+  it and rebuilt its delegates, destroying the drag source while
+  `QDrag::exec()` was still running. The popup now stays open during a tray
+  drag, the collapse re-filter is deferred until the drag ends, and
+  panel <-> popup moves are applied on the next event-loop turn after the
+  drag finishes.
 - `rebuild-after-plasma-update.sh` accepts any `v6.8.*` tag, matching the
   installer.
 
