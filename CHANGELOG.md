@@ -29,6 +29,8 @@
 - *Allow resizing* (`popupResizable`, default off): with *Size to fit its
   items* on, the fitted size becomes the minimum and the popup's free edges
   can be dragged to make it larger; the size is remembered.
+  Opening a widget page no longer changes it: going back or reopening
+  the popup restores the overview size the user chose.
 - *Popup header* (`popupHeader`): Title and buttons (default) / Buttons
   only / Hidden (clean) for the popup overview; widget pages keep their
   header and back button.

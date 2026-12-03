@@ -11,7 +11,7 @@ index c670340..509c8df 100644
          qml/ExpanderArrow.qml
          qml/ItemLoader.qml
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..a3a6801 100644
+index 78e4855..f0ccdd5 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -24,7 +24,7 @@ index 78e4855..a3a6801 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,50 @@
+@@ -41,6 +44,58 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
@@ -39,6 +39,14 @@ index 78e4855..a3a6801 100644
 +    <entry name="popupResizable" type="bool">
 +      <label>When the popup sizes to its items, whether its edges can still be dragged to make it larger. The fitted size then becomes the smallest size and the dragged size is remembered.</label>
 +      <default>false</default>
++    </entry>
++    <entry name="popupOverviewWidth" type="int">
++      <label>Internal: popup window width the user chose for the item overview (resizable fitted popup). 0 = not set.</label>
++      <default>0</default>
++    </entry>
++    <entry name="popupOverviewHeight" type="int">
++      <label>Internal: popup window height the user chose for the item overview (resizable fitted popup). 0 = not set.</label>
++      <default>0</default>
 +    </entry>
 +    <entry name="popupSeparator" type="bool">
 +      <label>Whether to draw a separating line between the widget grid and the application icons in the System Tray popup.</label>
@@ -1999,7 +2007,7 @@ index c848bf3..51a9501 100644
 +    }
  }
 diff --git a/applets/systemtray/qml/main.qml b/applets/systemtray/qml/main.qml
-index 8e56f1f..6d793b6 100644
+index 8e56f1f..7eb1c05 100644
 --- a/applets/systemtray/qml/main.qml
 +++ b/applets/systemtray/qml/main.qml
 @@ -20,8 +20,79 @@ import org.kde.plasma.plasmoid
@@ -2394,7 +2402,7 @@ index 8e56f1f..6d793b6 100644
              }
          }
  
-@@ -322,7 +633,9 @@ ContainmentItem {
+@@ -322,13 +633,72 @@ ContainmentItem {
                  : PlasmaCore.AppletPopup.AtScreenEdges | PlasmaCore.AppletPopup.AtPanelEdges
  
  
@@ -2405,6 +2413,69 @@ index 8e56f1f..6d793b6 100644
              visible: systemTrayState.expanded
              appletInterface: root
  
+             backgroundHints: (Plasmoid.containmentDisplayHints & PlasmaCore.Types.ContainmentPrefersOpaqueBackground) ? PlasmaCore.AppletPopup.SolidBackground : PlasmaCore.AppletPopup.StandardBackground
+ 
++            // Resizable fitted popup: the overview keeps the size the user
++            // dragged it to. Widget pages may grow the window; going back
++            // (or reopening) restores the overview size instead of keeping
++            // the widget page's size.
++            readonly property bool keepOverviewSize: Plasmoid.configuration.popupFitContents
++                && Plasmoid.configuration.popupResizable
++            readonly property bool inOverview: !systemTrayState.activeApplet
++            property bool restoringOverviewSize: false
++
++            function restoreOverviewSize() {
++                const w = Plasmoid.configuration.popupOverviewWidth;
++                const h = Plasmoid.configuration.popupOverviewHeight;
++                if (!keepOverviewSize || !inOverview || !visible) {
++                    return;
++                }
++                // Never resized by the user yet: use the fitted size.
++                restoringOverviewSize = true;
++                width = w > 0 ? Math.max(w, minimumWidth) : minimumWidth;
++                height = h > 0 ? Math.max(h, minimumHeight) : minimumHeight;
++                restoringOverviewSize = false;
++            }
++            Timer {
++                id: overviewRestoreTimer
++                // Let the layout's minimum/maximum hints settle first.
++                interval: 50
++                onTriggered: dialog.restoreOverviewSize()
++            }
++            Timer {
++                id: overviewSaveTimer
++                interval: 400
++                onTriggered: {
++                    if (dialog.keepOverviewSize && dialog.inOverview && dialog.visible) {
++                        Plasmoid.configuration.popupOverviewWidth = dialog.width;
++                        Plasmoid.configuration.popupOverviewHeight = dialog.height;
++                    }
++                }
++            }
++            function noteOverviewResize() {
++                if (keepOverviewSize && inOverview && visible && !restoringOverviewSize
++                        && !overviewRestoreTimer.running) {
++                    overviewSaveTimer.restart();
++                }
++            }
++            onWidthChanged: noteOverviewResize()
++            onHeightChanged: noteOverviewResize()
++            onInOverviewChanged: {
++                overviewSaveTimer.stop();
++                if (inOverview) {
++                    overviewRestoreTimer.restart();
++                }
++            }
++
+             onVisibleChanged: {
++                if (visible) {
++                    overviewRestoreTimer.restart();
++                } else {
++                    overviewSaveTimer.stop();
++                }
+                 if (!visible) {
+                     expandedSync.restart();
+                 } else {
 diff --git a/applets/systemtray/sortedsystemtraymodel.cpp b/applets/systemtray/sortedsystemtraymodel.cpp
 index d434928..44e0139 100644
 --- a/applets/systemtray/sortedsystemtraymodel.cpp
