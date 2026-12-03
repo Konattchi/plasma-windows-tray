@@ -13,6 +13,13 @@ Because Plasma's internal QML/C++ implementation can change between releases,
 do not assume the patch applies cleanly to newer Plasma versions. Rebase and
 retest after Plasma updates.
 
+## Plasma 6.8.3
+
+The combined 6.8 patch applies cleanly to upstream tag `v6.8.3` and was built,
+installed through the managed installer, and runtime-tested on CachyOS
+`plasma-workspace 6.8.3-1.1` (Wayland session, horizontal panel with
+*Direction* reversed).
+
 ## Plasma 6.8 port (in progress)
 
 The Plasma 6.8.0 System Tray patch was built successfully against upstream tag `v6.8.0` (commit `9d82cf039a17a300c696c87ad32d3113507ed7f9`) and manually tested on CachyOS `plasma-workspace 6.8.0-1.1`.
