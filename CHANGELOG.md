@@ -34,6 +34,10 @@
   header and back button.
 - *Gap between widgets and apps* (`popupSectionGap`): Normal (default) /
   Wide / Extra wide spacing around the separator line.
+- *Widget icon size* (`widgetIconSize`): Small / Medium (default) / Large /
+  Extra large for the widget icons in the popup.
+- Settings: tray entries are back on their own *Entries* page; *General*
+  holds only the panel and popup options.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 

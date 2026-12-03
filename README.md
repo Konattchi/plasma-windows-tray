@@ -30,6 +30,7 @@ The normal Plasma System Tray popup keeps its built-in Plasma controls at the to
 - Optional icon tint for monochrome tray icons: theme default, accent color, or a custom color.
 - Optional line between the popup's widgets and app icons, and an option to keep the fitted popup resizable.
 - Optional clean popup without the title header, and an adjustable gap between widgets and apps.
+- Adjustable widget icon size in the popup, and tray entries on their own Entries settings page.
 - Optional full-color app icons in the tray (System Tray Settings → General → *Use full-color app icons*), e.g. Steam's colored logo instead of its one-color tray icon.
 - Drop positions follow the item under the pointer, so reordering works with *Direction* (reverse icon order), right-to-left locales and vertical panels.
 

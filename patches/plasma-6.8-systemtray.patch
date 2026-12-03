@@ -1,5 +1,17 @@
+diff --git a/applets/systemtray/CMakeLists.txt b/applets/systemtray/CMakeLists.txt
+index c670340..509c8df 100644
+--- a/applets/systemtray/CMakeLists.txt
++++ b/applets/systemtray/CMakeLists.txt
+@@ -61,6 +61,7 @@ plasma_add_applet(org.kde.plasma.systemtray
+         qml/AbstractItem.qml
+         qml/BackgroundAppItem.qml
+         qml/ConfigGeneral.qml
++        qml/ConfigEntries.qml
+         qml/CurrentItemHighLight.qml
+         qml/ExpanderArrow.qml
+         qml/ItemLoader.qml
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..facf0a4 100644
+index 78e4855..a3a6801 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,7 +24,7 @@ index 78e4855..facf0a4 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,46 @@
+@@ -41,6 +44,50 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
@@ -40,6 +52,10 @@ index 78e4855..facf0a4 100644
 +      <label>Gap between the popup's widget grid and its application icons: 0 = normal, 1 = wide, 2 = extra wide.</label>
 +      <default>0</default>
 +    </entry>
++    <entry name="widgetIconSize" type="int">
++      <label>Size of the widget icons in the System Tray popup: 0 = small, 1 = medium, 2 = large, 3 = extra large.</label>
++      <default>1</default>
++    </entry>
 +    <entry name="appIconSpacing" type="int">
 +      <label>Width of each application icon cell in the popup's overflow row when the popup is icon-only and sized to its items: 0 = compact, 1 = medium (matches the widget grid), 2 = wide (matches the names layout).</label>
 +      <default>1</default>
@@ -60,7 +76,7 @@ index 78e4855..facf0a4 100644
        <label>Whether the popup should remain open when another window is activated</label>
        <default>false</default>
 diff --git a/applets/systemtray/qml/AbstractItem.qml b/applets/systemtray/qml/AbstractItem.qml
-index 007e62c..250b911 100644
+index 007e62c..864a8bf 100644
 --- a/applets/systemtray/qml/AbstractItem.qml
 +++ b/applets/systemtray/qml/AbstractItem.qml
 @@ -11,6 +11,8 @@ pragma ComponentBehavior: Bound
@@ -264,7 +280,7 @@ index 007e62c..250b911 100644
 -            readonly property int size: abstractItem.inVisibleLayout ? root.itemSize : Kirigami.Units.iconSizes.medium
 +            readonly property int size: (abstractItem.inVisibleLayout || abstractItem.compactMode)
 +                ? root.itemSize
-+                : Kirigami.Units.iconSizes.medium
++                : root.popupWidgetIconSize
  
              Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
              implicitWidth: root.vertical && abstractItem.inVisibleLayout ? abstractItem.width : size
@@ -277,14 +293,491 @@ index 007e62c..250b911 100644
  
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
+diff --git a/applets/systemtray/qml/ConfigEntries.qml b/applets/systemtray/qml/ConfigEntries.qml
+new file mode 100644
+index 0000000..17f9ab6
+--- /dev/null
++++ b/applets/systemtray/qml/ConfigEntries.qml
+@@ -0,0 +1,429 @@
++/*
++    SPDX-FileCopyrightText: 2013 Sebastian Kügler <sebas@kde.org>
++    SPDX-FileCopyrightText: 2014 Marco Martin <mart@kde.org>
++    SPDX-FileCopyrightText: 2019-2020 Konrad Materka <materka@gmail.com>
++    SPDX-FileCopyrightText: 2022 ivan (@ratijas) tkachenko <me@ratijas.tk>
++    SPDX-FileCopyrightText: 2025 Kristen McWilliam <kristen@kde.org>
++    SPDX-FileCopyrightText: 2025 Nate Graham <nate@kde.org>
++    SPDX-FileCopyrightText: 2026 Nathaniel Krebs <areyoufeelingitnowmrkrebs@gmail.com>
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++pragma ComponentBehavior: Bound
++
++import QtQuick
++import QtQuick.Controls as QQC2
++import QtQuick.Layouts
++
++import org.kde.kcmutils as KCMUtils
++import org.kde.kirigami as Kirigami
++import org.kde.kitemmodels as KItemModels
++import org.kde.kquickcontrols as KQC
++import org.kde.plasma.core as PlasmaCore
++import org.kde.plasma.plasmoid
++
++KCMUtils.ScrollViewKCM {
++    id: iconsPage
++
++    signal configurationChanged
++    property bool unsavedChanges: !(changedVisibility.size === 0 && changedShortcuts.size === 0)
++
++    property bool cfg_showAllItems
++    property list<string> cfg_shownItems: []
++    property list<string> cfg_hiddenItems: []
++    property list<string> cfg_extraItems: []
++    property list<string> cfg_disabledStatusNotifiers: []
++
++    // We can share one combobox model across all delegates, they all have the same options
++    readonly property var comboBoxModel: {
++        const autoElement = {
++            "value": "auto",
++            "text": i18nc("@item:inlistbox Show this System Tray item when relevant", "Show when relevant")
++        };
++        const shownElement = {
++            "value": "shown",
++            "text": i18nc("@item:inlistbox Always show this System Tray item", "Always show")
++        };
++        const hiddenElement = {
++            "value": "hidden",
++            "text": i18nc("@item:inlistbox Show this System Tray item only in the expanded popup", "Show only in popup")
++        };
++        const disabledElement = {
++            "value": "disabled",
++            "text": i18nc("@item:inlistbox Never show this System Tray item; disable it", "Never show (disabled)")
++        };
++
++        return cfg_showAllItems ? [autoElement, disabledElement] : [autoElement, shownElement, hiddenElement, disabledElement];
++    }
++
++    readonly property var changedShortcuts: new Map()
++    readonly property var changedVisibility: new Map()
++
++    function saveConfig() {
++        for (const [key, value] of changedVisibility.entries()) {
++            updateVisibility(key, value);
++        }
++        for (const [key, value] of changedShortcuts.entries()) {
++            key.globalShortcut = value;
++        }
++        changedShortcuts.clear();
++        changedVisibility.clear();
++        cfg_shownItemsChanged();
++        cfg_hiddenItemsChanged();
++        cfg_extraItemsChanged();
++        cfg_disabledStatusNotifiersChanged();
++        changedShortcutsChanged();
++        changedVisibilityChanged();
++    }
++
++    function updateVisibility(itemId: string, visibility: string): void {
++        const shownIndex = cfg_shownItems.indexOf(itemId);
++        const hiddenIndex = cfg_hiddenItems.indexOf(itemId);
++        const extraIndex = cfg_extraItems.indexOf(itemId);
++        const disabledSniIndex = cfg_disabledStatusNotifiers.indexOf(itemId);
++
++        if (shownIndex > -1) {
++            cfg_shownItems.splice(shownIndex, 1);
++        }
++        if (hiddenIndex > -1) {
++            cfg_hiddenItems.splice(hiddenIndex, 1);
++        }
++        if (extraIndex > -1) {
++            cfg_extraItems.splice(extraIndex, 1);
++        }
++        if (disabledSniIndex > -1) {
++            cfg_disabledStatusNotifiers.splice(disabledSniIndex, 1);
++        }
++
++        switch (visibility) {
++        case "auto":
++        case "auto-sni":
++            cfg_extraItems.push(itemId);
++            break;
++        case "shown":
++            cfg_extraItems.push(itemId);
++        /* fallthrough*/
++        case "shown-sni":
++            cfg_shownItems.push(itemId);
++            break;
++        case "hidden":
++            cfg_extraItems.push(itemId);
++        /* fallthrough */
++        case "hidden-sni":
++            cfg_hiddenItems.push(itemId);
++            break;
++        case "disabled-sni":
++            cfg_disabledStatusNotifiers.push(itemId);
++            break;
++        }
++    }
++
++    function categoryName(category) {
++        switch (category) {
++        case "ApplicationStatus":
++            return i18n("Application Status");
++        case "Communications":
++            return i18n("Communications");
++        case "SystemServices":
++            return i18n("System Services");
++        case "Hardware":
++            return i18n("Hardware Control");
++        case "UnknownCategory":
++        default:
++            return i18n("Miscellaneous");
++        }
++    }
++
++    Connections {
++        target: Plasmoid.configSystemTrayModel
++        function onRowsRemoved() {
++            // if the user closes an app with a SNI that has a visibility change queued, we need to remove it
++            // from the queue as the change is no longer visible in the UI.
++            let idsToRemove = [...iconsPage.changedVisibility.keys()];
++            for (let i = 0; i < Plasmoid.configSystemTrayModel.rowCount() && idsToRemove.length > 0; ++i) {
++                let itemId = Plasmoid.configSystemTrayModel.index(i, 0).data(Qt.UserRole + 2);
++                idsToRemove = idsToRemove.filter(id => id !== itemId);
++            }
++            idsToRemove.forEach(id => {
++                iconsPage.changedVisibility.delete(id);
++            });
++            if (idsToRemove.length > 0) {
++                iconsPage.changedVisibilityChanged();
++            }
++        }
++    }
++
++    header: ColumnLayout {
++        spacing: Kirigami.Units.smallSpacing
++
++        Kirigami.InlineMessage {
++            id: disablingSniMessage
++            property string appName
++
++            function showWithAppName(appName: string) {
++                disablingSniMessage.appName = appName;
++                visible = true;
++            }
++
++            Layout.fillWidth: true
++            type: Kirigami.MessageType.Warning
++            text: xi18nc("@info:usagetip", "Look for a setting in <application>%1</application> to disable its tray icon before doing it here. Some apps’ tray icons were not designed to be disabled, and using this setting may cause them to behave unexpectedly.<nl/><nl/>Use this setting at your own risk, and do not report issues to KDE or the app’s author.", appName)
++            actions: [
++                Kirigami.Action {
++                    text: i18nc("@action:button", "I understand the risks")
++                    onTriggered: disablingSniMessage.visible = false
++                }
++            ]
++        }
++
++        Kirigami.InlineMessage {
++            id: disablingKlipperMessage
++
++            visible: iconsPage.changedVisibility.get("org.kde.plasma.clipboard") === "disabled"
++            Layout.fillWidth: true
++            type: Kirigami.MessageType.Warning
++            text: xi18nc("@info:usagetip", "Disabling the clipboard is not recommended, as it will cause copied data to be lost when the application it was copied from is closed.<nl/><nl/>Only do this if you’ve manually added a standalone Clipboard widget somewhere else, or are using a 3rd-party clipboard manager. Also, instead consider configuring the clipboard to not save history, or to only remember one item at a time.")
++        }
++
++        Kirigami.InlineMessage {
++            id: disablingNotificationsMessage
++
++            visible: iconsPage.changedVisibility.get("org.kde.plasma.notifications") === "disabled"
++            Layout.fillWidth: true
++            type: Kirigami.MessageType.Warning
++            text: xi18nc("@info:usagetip", "Disabling the Notifications widget is not recommended, as notifications sent by apps will no longer be shown.<nl/><nl/>Only do this if you’ve manually added a standalone Notifications widget somewhere else, or are intentionally using a 3rd-party notification manager to handle notifications.")
++        }
++
++    }
++
++    view: ListView {
++        id: itemsList
++
++        property real keySequenceColumnWidth: Kirigami.Units.gridUnit
++        readonly property int iconSize: Kirigami.Units.iconSizes.smallMedium
++
++        clip: true
++
++        model: KItemModels.KSortFilterProxyModel {
++            id: sortFilterProxyModel
++            filterCaseSensitivity: Qt.CaseInsensitive
++            Component.onCompleted: sourceModel = Plasmoid.configSystemTrayModel // avoid unnecessary binding, it causes loops
++        }
++        reuseItems: true
++
++        headerPositioning: ListView.OverlayHeader
++        header: Kirigami.InlineViewHeader {
++            width: itemsList.width
++            text: i18nc("@title:column", "Entries")
++            actions: [
++                Kirigami.Action {
++                    id: showAllCheckBox
++                    text: i18nc("@option:check, This is referring to system tray entries", "Always show all")
++                    onToggled: iconsPage.cfg_showAllItems = checked
++                    checked: iconsPage.cfg_showAllItems
++                    displayComponent: QQC2.CheckBox {
++                        horizontalPadding: Kirigami.Units.largeSpacing
++                        text: showAllCheckBox.text
++                        checked: showAllCheckBox.checked
++                        onToggled: showAllCheckBox.toggle()
++                    }
++                },
++                Kirigami.Action {
++                    id: searchAction
++                    property string searchText: ""
++                    displayComponent: Kirigami.SearchField {
++                        onTextChanged: {
++                            // reset currentIndex to avoid passing focus to the currentItem when
++                            // the model updates
++                            itemsList.currentIndex = -1
++                            sortFilterProxyModel.filterString = text
++                        }
++                    }
++                }
++            ]
++        }
++
++        section {
++            property: "category"
++            delegate: Kirigami.ListSectionHeader {
++                required property string section
++
++                text: iconsPage.categoryName(section)
++                width: itemsList.width
++            }
++        }
++
++        delegate: TrayItemDelegate {}
++    }
++
++    // Re-add separator line between footer and list view
++    extraFooterTopPadding: true
++
++    /*!
++    * Delegate representing each system tray item.
++    */
++    component TrayItemDelegate: QQC2.ItemDelegate {
++        id: listItem
++
++        required property var applet
++        required property var decoration
++        required property string displayText
++        required property int index
++        required property string itemId
++        required property string itemType
++
++        width: itemsList.width
++
++        Kirigami.Theme.useAlternateBackgroundColor: true
++
++        // Don't need highlight, hover, or pressed effects
++        highlighted: false
++        hoverEnabled: false
++        down: false
++
++        readonly property bool isPlasmoid: itemType === "Plasmoid"
++
++        contentItem: FocusScope {
++            implicitHeight: childrenRect.height
++
++            onActiveFocusChanged: if (activeFocus) {
++                listItem.ListView.view.positionViewAtIndex(listItem.index, ListView.Contain);
++            }
++
++            RowLayout {
++                width: parent.width
++                spacing: Kirigami.Units.smallSpacing
++
++                Kirigami.Icon {
++                    implicitWidth: itemsList.iconSize
++                    implicitHeight: itemsList.iconSize
++                    source: listItem.decoration
++                    animated: false
++                }
++
++                QQC2.Label {
++                    id: nameLabel
++                    Layout.fillWidth: true
++                    maximumLineCount: 1
++                    text: listItem.displayText
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++
++                    QQC2.ToolTip {
++                        visible: listItem.hovered && nameLabel.truncated
++                        text: nameLabel.text
++                    }
++                }
++
++                QQC2.ComboBox {
++                    id: visibilityComboBox
++
++                    readonly property string currentVisibility: iconsPage.changedVisibility.has(listItem.itemId) ? iconsPage.changedVisibility.get(listItem.itemId).replace("-sni", "") : originalVisibility
++                    readonly property string originalVisibility: {
++                        if (iconsPage.cfg_showAllItems || iconsPage.cfg_shownItems.indexOf(listItem.itemId) !== -1) {
++                            return "shown";
++                        } else if (iconsPage.cfg_hiddenItems.indexOf(listItem.itemId) !== -1) {
++                            return "hidden";
++                        } else if ((listItem.isPlasmoid && iconsPage.cfg_extraItems.indexOf(listItem.itemId) === -1) || (!listItem.isPlasmoid && iconsPage.cfg_disabledStatusNotifiers.indexOf(listItem.itemId) > -1)) {
++                            return "disabled";
++                        } else {
++                            return "auto";
++                        }
++                    }
++
++                    implicitContentWidthPolicy: QQC2.ComboBox.WidestText
++
++                    enabled: !iconsPage.cfg_showAllItems && listItem.itemId
++                    textRole: "text"
++                    valueRole: "value"
++
++                    currentIndex: {
++                        for (let i = 0; i < model.length; i++) {
++                            if (model[i].value === currentVisibility) {
++                                return i;
++                            }
++                        }
++
++                        return 0;
++                    }
++                    model: iconsPage.comboBoxModel
++
++                    onActivated: index => {
++                        if (currentValue !== originalVisibility) {
++                            if (currentValue === "disabled" && !listItem.isPlasmoid) {
++                                disablingSniMessage.showWithAppName(nameLabel.text);
++                            }
++                            iconsPage.changedVisibility.set(listItem.itemId, currentValue + (listItem.isPlasmoid ? "" : "-sni"));
++                        } else {
++                            iconsPage.changedVisibility.delete(listItem.itemId);
++                        }
++                        iconsPage.changedVisibilityChanged();
++                    }
++                }
++
++                KQC.KeySequenceItem {
++                    id: keySequenceItem
++                    Layout.minimumWidth: itemsList.keySequenceColumnWidth
++                    Layout.preferredWidth: itemsList.keySequenceColumnWidth
++
++                    // We want to keep the column the same size for all items,
++                    // but only when not inputting a new shortcut, as the length
++                    // of the shortcut may vary quite a bit while inputting. So
++                    // rather than binding to widthChanged, we update the maximum
++                    // column width only at specific moments: When the item is
++                    // first added, or when we know the shortcut has changed and
++                    // no further input happens.
++                    function updateColumnWidth() {
++                        itemsList.keySequenceColumnWidth = Math.max(implicitWidth, itemsList.keySequenceColumnWidth);
++                    }
++
++                    // Delay this one tick to make sure the item has finished
++                    // any layout that still needs to be done.
++                    Component.onCompleted: Qt.callLater(updateColumnWidth)
++
++                    visible: listItem.isPlasmoid
++                    enabled: visibilityComboBox.currentValue !== "disabled"
++                    readonly property string originalKeySequence: listItem.applet ? listItem.applet.plasmoid.globalShortcut : ""
++                    keySequence: iconsPage.changedShortcuts.has(listItem.applet?.plasmoid) ? iconsPage.changedShortcuts.get(listItem.applet?.plasmoid) : originalKeySequence
++
++                    onCaptureFinished: {
++                        if (listItem.applet) {
++                            if (keySequence !== listItem.applet.plasmoid.globalShortcut) {
++                                iconsPage.changedShortcuts.set(listItem.applet.plasmoid, keySequence.toString());
++                            } else {
++                                iconsPage.changedShortcuts.delete(listItem.applet.plasmoid);
++                            }
++                            iconsPage.changedShortcutsChanged();
++
++                            updateColumnWidth()
++                        }
++                    }
++                }
++                // Placeholder for when KeySequenceItem is not visible
++                Item {
++                    Layout.minimumWidth: itemsList.keySequenceColumnWidth
++                    Layout.maximumWidth: itemsList.keySequenceColumnWidth
++                    visible: !keySequenceItem.visible
++                }
++
++                QQC2.Button {
++                    readonly property QtObject configureAction: (listItem.applet && listItem.applet.plasmoid.internalAction("configure")) || null
++
++                    Accessible.name: configureAction ? configureAction.text : ""
++                    icon.name: "configure"
++                    enabled: configureAction && configureAction.visible && configureAction.enabled
++                    // Still reserve layout space, so not setting visible to false
++                    opacity: enabled ? 1 : 0
++                    onClicked: configureAction.trigger()
++
++                    QQC2.ToolTip {
++                        // Strip out ampersands right before non-whitespace characters, i.e.
++                        // those used to determine the alt key shortcut
++                        text: parent.Accessible.name.replace(/&(?=\S)/g, "")
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
-index 043a621..4838411 100644
+index 043a621..0f6f7ee 100644
 --- a/applets/systemtray/qml/ConfigGeneral.qml
 +++ b/applets/systemtray/qml/ConfigGeneral.qml
-@@ -32,6 +32,16 @@ KCMUtils.ScrollViewKCM {
+@@ -18,525 +18,259 @@ import QtQuick.Layouts
+ 
+ import org.kde.kcmutils as KCMUtils
+ import org.kde.kirigami as Kirigami
+-import org.kde.kitemmodels as KItemModels
+ import org.kde.kquickcontrols as KQC
+ import org.kde.plasma.core as PlasmaCore
+ import org.kde.plasma.plasmoid
+ 
+-KCMUtils.ScrollViewKCM {
++KCMUtils.SimpleKCM {
+     id: iconsPage
+ 
+-    signal configurationChanged
+-    property bool unsavedChanges: !(changedVisibility.size === 0 && changedShortcuts.size === 0)
+-
      property bool cfg_scaleIconsToFit
      property int cfg_iconSpacing
      property bool cfg_reverseIconOrder
+-    property bool cfg_showAllItems
+-    property list<string> cfg_shownItems: []
+-    property list<string> cfg_hiddenItems: []
+-    property list<string> cfg_extraItems: []
+-    property list<string> cfg_disabledStatusNotifiers: []
+-
+-    // We can share one combobox model across all delegates, they all have the same options
+-    readonly property var comboBoxModel: {
+-        const autoElement = {
+-            "value": "auto",
+-            "text": i18nc("@item:inlistbox Show this System Tray item when relevant", "Show when relevant")
+-        };
+-        const shownElement = {
+-            "value": "shown",
+-            "text": i18nc("@item:inlistbox Always show this System Tray item", "Always show")
+-        };
+-        const hiddenElement = {
+-            "value": "hidden",
+-            "text": i18nc("@item:inlistbox Show this System Tray item only in the expanded popup", "Show only in popup")
+-        };
+-        const disabledElement = {
+-            "value": "disabled",
+-            "text": i18nc("@item:inlistbox Never show this System Tray item; disable it", "Never show (disabled)")
+-        };
+-
+-        return cfg_showAllItems ? [autoElement, disabledElement] : [autoElement, shownElement, hiddenElement, disabledElement];
+-    }
 +    property bool cfg_showPopupLabels
 +    property bool cfg_popupFitContents
 +    property bool cfg_popupResizable
@@ -292,134 +785,689 @@ index 043a621..4838411 100644
 +    property int cfg_popupHeader
 +    property int cfg_popupSectionGap
 +    property int cfg_appIconSpacing
++    property int cfg_widgetIconSize
 +    property bool cfg_colorAppIcons
 +    property int cfg_iconColorMode
 +    property color cfg_iconColor
-     property bool cfg_showAllItems
-     property list<string> cfg_shownItems: []
-     property list<string> cfg_hiddenItems: []
-@@ -231,6 +241,14 @@ KCMUtils.ScrollViewKCM {
-                 }
-             }
- 
-+            QQC2.CheckBox {
-+                text: i18nc("@option:check", "Use full-color app icons")
-+                checked: iconsPage.cfg_colorAppIcons
-+                onToggled: iconsPage.cfg_colorAppIcons = checked
-+                QQC2.ToolTip.visible: hovered
-+                QQC2.ToolTip.text: i18nc("@info:tooltip", "Show apps such as Steam or Discord with their normal colored icon instead of their one-color tray icon")
-+            }
 +
-             QQC2.ComboBox {
-                 id: spacingChooser
- 
-@@ -308,6 +326,106 @@ KCMUtils.ScrollViewKCM {
-                 textFormat: Text.PlainText
-                 font: Kirigami.Theme.smallFont
-             }
++    Kirigami.FormLayout {
++        id: formLayout
 +
-+            QQC2.CheckBox {
-+                Kirigami.FormData.label: i18nc("@label:checkbox", "Popup:")
-+                text: i18nc("@option:check", "Show item names")
-+                checked: iconsPage.cfg_showPopupLabels
-+                onToggled: iconsPage.cfg_showPopupLabels = checked
-+            }
++        readonly property int maxComboboxWidth: Math.max(sizeChooser.implicitWidth, spacingChooser.implicitWidth, layoutChooser.implicitWidth)
 +
-+            QQC2.CheckBox {
-+                text: i18nc("@option:check", "Size to fit its items")
-+                checked: iconsPage.cfg_popupFitContents
-+                onToggled: iconsPage.cfg_popupFitContents = checked
-+            }
++        QQC2.ComboBox {
++            id: sizeChooser
 +
-+            QQC2.CheckBox {
-+                text: i18nc("@option:check", "Allow resizing (fitted size is the minimum)")
-+                enabled: iconsPage.cfg_popupFitContents
-+                checked: iconsPage.cfg_popupResizable
-+                onToggled: iconsPage.cfg_popupResizable = checked
-+                QQC2.ToolTip.visible: hovered
-+                QQC2.ToolTip.text: i18nc("@info:tooltip", "Drag the popup's top or side edge to make it larger; the size is remembered. Without size-to-fit the popup is always resizable.")
-+            }
++            readonly property string scaleString: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
++                ? i18nc("@item:inlistbox Icon size", "Scale with Panel height")
++                : i18nc("@item:inlistbox Icon size", "Scale with Panel width")
 +
-+            QQC2.CheckBox {
-+                text: i18nc("@option:check", "Line between widgets and apps")
-+                checked: iconsPage.cfg_popupSeparator
-+                onToggled: iconsPage.cfg_popupSeparator = checked
-+            }
-+
-+            QQC2.ComboBox {
-+                Kirigami.FormData.label: i18nc("@label:listbox", "Popup header:")
-+                Layout.preferredWidth: formLayout.maxComboboxWidth
-+                textRole: "text"
-+                valueRole: "value"
-+                model: [
-+                    { text: i18nc("@item:inlistbox popup header", "Title and buttons"), value: 0 },
-+                    { text: i18nc("@item:inlistbox popup header", "Buttons only"), value: 1 },
-+                    { text: i18nc("@item:inlistbox popup header", "Hidden (clean)"), value: 2 },
-+                ]
-+                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupHeader))
-+                onActivated: iconsPage.cfg_popupHeader = currentValue
-+                QQC2.ToolTip.visible: hovered
-+                QQC2.ToolTip.text: i18nc("@info:tooltip", "Widget pages opened from the popup keep their header and back button. With the header hidden, configure the tray from its right-click menu.")
-+            }
-+
-+            QQC2.ComboBox {
-+                Kirigami.FormData.label: i18nc("@label:listbox", "Gap between widgets and apps:")
-+                Layout.preferredWidth: formLayout.maxComboboxWidth
-+                textRole: "text"
-+                valueRole: "value"
-+                model: [
-+                    { text: i18nc("@item:inlistbox section gap", "Normal"), value: 0 },
-+                    { text: i18nc("@item:inlistbox section gap", "Wide"), value: 1 },
-+                    { text: i18nc("@item:inlistbox section gap", "Extra wide"), value: 2 },
-+                ]
-+                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupSectionGap))
-+                onActivated: iconsPage.cfg_popupSectionGap = currentValue
-+            }
-+
-+            QQC2.ComboBox {
-+                Kirigami.FormData.label: i18nc("@label:listbox", "App icon spacing:")
-+                Layout.preferredWidth: formLayout.maxComboboxWidth
-+                // Only used by the icon-only popup sized to its items.
-+                enabled: !iconsPage.cfg_showPopupLabels && iconsPage.cfg_popupFitContents
-+                textRole: "text"
-+                valueRole: "value"
-+                model: [
-+                    { "text": i18nc("@item:inlistbox app icon spacing", "Compact"), "value": 0 },
-+                    { "text": i18nc("@item:inlistbox app icon spacing", "Medium"), "value": 1 },
-+                    { "text": i18nc("@item:inlistbox app icon spacing", "Wide"), "value": 2 },
-+                ]
-+                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_appIconSpacing))
-+                onActivated: iconsPage.cfg_appIconSpacing = currentValue
-+            }
-+
-+            RowLayout {
-+                Kirigami.FormData.label: i18nc("@label:listbox tint for monochrome tray icons", "Icon color:")
-+                spacing: Kirigami.Units.smallSpacing
-+
-+                QQC2.ComboBox {
-+                    Layout.preferredWidth: formLayout.maxComboboxWidth
-+                    textRole: "text"
-+                    valueRole: "value"
-+                    model: [
-+                        { "text": i18nc("@item:inlistbox icon color", "Theme default"), "value": 0 },
-+                        { "text": i18nc("@item:inlistbox icon color", "Accent color"), "value": 1 },
-+                        { "text": i18nc("@item:inlistbox icon color", "Custom"), "value": 2 },
-+                    ]
-+                    currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_iconColorMode))
-+                    onActivated: iconsPage.cfg_iconColorMode = currentValue
++            Kirigami.FormData.label: i18nc("@label:listbox Whether the system tray icons in the Panel always stay small or scale with the Panel's size", "Panel icon size:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            model: [
++                {
++                    "label": i18nc("@item:inlistbox Icon size", "Small"),
++                    "size": "small"
++                },
++                {
++                    "label": scaleString,
++                    "size": "scale"
 +                }
-+
-+                KQC.ColorButton {
-+                    visible: iconsPage.cfg_iconColorMode === 2
-+                    color: iconsPage.cfg_iconColor
-+                    showAlphaChannel: false
-+                    dialogTitle: i18nc("@title:window", "Tray Icon Color")
-+                    onAccepted: newColor => iconsPage.cfg_iconColor = newColor
-+                }
++            ]
++            textRole: "label"
+ 
+-    readonly property var changedShortcuts: new Map()
+-    readonly property var changedVisibility: new Map()
++            currentIndex: iconsPage.cfg_scaleIconsToFit ? 1 : 0
+ 
+-    function saveConfig() {
+-        for (const [key, value] of changedVisibility.entries()) {
+-            updateVisibility(key, value);
+-        }
+-        for (const [key, value] of changedShortcuts.entries()) {
+-            key.globalShortcut = value;
++            onActivated: index => {
++                iconsPage.cfg_scaleIconsToFit = model[currentIndex]["size"] == "scale";
 +            }
          }
-     }
+-        changedShortcuts.clear();
+-        changedVisibility.clear();
+-        cfg_shownItemsChanged();
+-        cfg_hiddenItemsChanged();
+-        cfg_extraItemsChanged();
+-        cfg_disabledStatusNotifiersChanged();
+-        changedShortcutsChanged();
+-        changedVisibilityChanged();
+-    }
+-
+-    function updateVisibility(itemId: string, visibility: string): void {
+-        const shownIndex = cfg_shownItems.indexOf(itemId);
+-        const hiddenIndex = cfg_hiddenItems.indexOf(itemId);
+-        const extraIndex = cfg_extraItems.indexOf(itemId);
+-        const disabledSniIndex = cfg_disabledStatusNotifiers.indexOf(itemId);
  
+-        if (shownIndex > -1) {
+-            cfg_shownItems.splice(shownIndex, 1);
+-        }
+-        if (hiddenIndex > -1) {
+-            cfg_hiddenItems.splice(hiddenIndex, 1);
+-        }
+-        if (extraIndex > -1) {
+-            cfg_extraItems.splice(extraIndex, 1);
+-        }
+-        if (disabledSniIndex > -1) {
+-            cfg_disabledStatusNotifiers.splice(disabledSniIndex, 1);
++        QQC2.CheckBox {
++            text: i18nc("@option:check", "Use full-color app icons")
++            checked: iconsPage.cfg_colorAppIcons
++            onToggled: iconsPage.cfg_colorAppIcons = checked
++            QQC2.ToolTip.visible: hovered
++            QQC2.ToolTip.text: i18nc("@info:tooltip", "Show apps such as Steam or Discord with their normal colored icon instead of their one-color tray icon")
+         }
+ 
+-        switch (visibility) {
+-        case "auto":
+-        case "auto-sni":
+-            cfg_extraItems.push(itemId);
+-            break;
+-        case "shown":
+-            cfg_extraItems.push(itemId);
+-        /* fallthrough*/
+-        case "shown-sni":
+-            cfg_shownItems.push(itemId);
+-            break;
+-        case "hidden":
+-            cfg_extraItems.push(itemId);
+-        /* fallthrough */
+-        case "hidden-sni":
+-            cfg_hiddenItems.push(itemId);
+-            break;
+-        case "disabled-sni":
+-            cfg_disabledStatusNotifiers.push(itemId);
+-            break;
+-        }
+-    }
++        QQC2.ComboBox {
++            id: spacingChooser
+ 
+-    function categoryName(category) {
+-        switch (category) {
+-        case "ApplicationStatus":
+-            return i18n("Application Status");
+-        case "Communications":
+-            return i18n("Communications");
+-        case "SystemServices":
+-            return i18n("System Services");
+-        case "Hardware":
+-            return i18n("Hardware Control");
+-        case "UnknownCategory":
+-        default:
+-            return i18n("Miscellaneous");
+-        }
+-    }
++            Kirigami.FormData.label: i18nc("@label:listbox The spacing between system tray icons in the Panel", "Spacing:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            model: [
++                {
++                    "label": i18nc("@item:inlistbox Icon spacing", "Small"),
++                    "spacing": 1
++                },
++                {
++                    "label": i18nc("@item:inlistbox Icon spacing", "Normal"),
++                    "spacing": 2
++                },
++                {
++                    "label": i18nc("@item:inlistbox Icon spacing", "Large"),
++                    "spacing": 6
++                }
++            ]
++            textRole: "label"
+ 
+-    Connections {
+-        target: Plasmoid.configSystemTrayModel
+-        function onRowsRemoved() {
+-            // if the user closes an app with a SNI that has a visibility change queued, we need to remove it
+-            // from the queue as the change is no longer visible in the UI.
+-            let idsToRemove = [...iconsPage.changedVisibility.keys()];
+-            for (let i = 0; i < Plasmoid.configSystemTrayModel.rowCount() && idsToRemove.length > 0; ++i) {
+-                let itemId = Plasmoid.configSystemTrayModel.index(i, 0).data(Qt.UserRole + 2);
+-                idsToRemove = idsToRemove.filter(id => id !== itemId);
++            currentIndex: switch (iconsPage.cfg_iconSpacing) {
++                case 1: return 0; // Small
++                case 2: return 1; // Normal
++                case 6: return 2; // Large
+             }
+-            idsToRemove.forEach(id => {
+-                iconsPage.changedVisibility.delete(id);
+-            });
+-            if (idsToRemove.length > 0) {
+-                iconsPage.changedVisibilityChanged();
++
++            onActivated: index => {
++                iconsPage.cfg_iconSpacing = model[currentIndex]["spacing"];
+             }
+         }
+-    }
+-
+-    header: ColumnLayout {
+-        spacing: Kirigami.Units.smallSpacing
+ 
+-        Kirigami.InlineMessage {
+-            id: disablingSniMessage
+-            property string appName
+-
+-            function showWithAppName(appName: string) {
+-                disablingSniMessage.appName = appName;
+-                visible = true;
++        QQC2.ComboBox {
++            id: layoutChooser
++
++            Kirigami.FormData.label: i18nc("@label:listbox Which direction system tray icons in the Panel emerge from the expander arrow", "Direction:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++
++            textRole: "text"
++            valueRole: "value"
++
++            // Evaluate current system state for dynamic labels
++            readonly property bool isRtl: Qt.application.layoutDirection === Qt.RightToLeft
++            readonly property bool isVertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
++
++            model: {
++                if (isVertical) {
++                    // Vertical default is arrow at bottom, expanding upwards
++                    return [
++                        { "text": i18n("Bottom-to-top"), "value": false },
++                        { "text": i18n("Top-to-bottom"), "value": true }
++                    ];
++                } else if (isRtl) {
++                    // RTL default is arrow on left, expanding to the right
++                    return [
++                        { "text": i18n("Left-to-right"), "value": false },
++                        { "text": i18n("Right-to-left"), "value": true }
++                    ];
++                } else {
++                    // Standard LTR default is arrow on right, expanding to the left
++                    return [
++                        { "text": i18n("Right-to-left"), "value": false },
++                        { "text": i18n("Left-to-right"), "value": true }
++                    ];
++                }
+             }
+ 
+-            Layout.fillWidth: true
+-            type: Kirigami.MessageType.Warning
+-            text: xi18nc("@info:usagetip", "Look for a setting in <application>%1</application> to disable its tray icon before doing it here. Some apps’ tray icons were not designed to be disabled, and using this setting may cause them to behave unexpectedly.<nl/><nl/>Use this setting at your own risk, and do not report issues to KDE or the app’s author.", appName)
+-            actions: [
+-                Kirigami.Action {
+-                    text: i18nc("@action:button", "I understand the risks")
+-                    onTriggered: disablingSniMessage.visible = false
+-                }
+-            ]
++            currentIndex: iconsPage.cfg_reverseIconOrder ? 1 : 0
++            onActivated: iconsPage.cfg_reverseIconOrder = currentValue;
+         }
+ 
+-        Kirigami.InlineMessage {
+-            id: disablingKlipperMessage
+-
+-            visible: iconsPage.changedVisibility.get("org.kde.plasma.clipboard") === "disabled"
+-            Layout.fillWidth: true
+-            type: Kirigami.MessageType.Warning
+-            text: xi18nc("@info:usagetip", "Disabling the clipboard is not recommended, as it will cause copied data to be lost when the application it was copied from is closed.<nl/><nl/>Only do this if you’ve manually added a standalone Clipboard widget somewhere else, or are using a 3rd-party clipboard manager. Also, instead consider configuring the clipboard to not save history, or to only remember one item at a time.")
++        QQC2.Label {
++            visible: Kirigami.Settings.tabletMode
++            text: i18nc("@info:usagetip under a combobox when Touch Mode is on", "Automatically set to Large when in Touch Mode")
++            textFormat: Text.PlainText
++            font: Kirigami.Theme.smallFont
+         }
+ 
+-        Kirigami.InlineMessage {
+-            id: disablingNotificationsMessage
+-
+-            visible: iconsPage.changedVisibility.get("org.kde.plasma.notifications") === "disabled"
+-            Layout.fillWidth: true
+-            type: Kirigami.MessageType.Warning
+-            text: xi18nc("@info:usagetip", "Disabling the Notifications widget is not recommended, as notifications sent by apps will no longer be shown.<nl/><nl/>Only do this if you’ve manually added a standalone Notifications widget somewhere else, or are intentionally using a 3rd-party notification manager to handle notifications.")
++        QQC2.CheckBox {
++            Kirigami.FormData.label: i18nc("@label:checkbox", "Popup:")
++            text: i18nc("@option:check", "Show item names")
++            checked: iconsPage.cfg_showPopupLabels
++            onToggled: iconsPage.cfg_showPopupLabels = checked
+         }
+ 
+-        Kirigami.FormLayout {
+-            id: formLayout
+-
+-            readonly property int maxComboboxWidth: Math.max(sizeChooser.implicitWidth, spacingChooser.implicitWidth, layoutChooser.implicitWidth)
+-
+-            QQC2.ComboBox {
+-                id: sizeChooser
+-
+-                readonly property string scaleString: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
+-                    ? i18nc("@item:inlistbox Icon size", "Scale with Panel height")
+-                    : i18nc("@item:inlistbox Icon size", "Scale with Panel width")
+-
+-                Kirigami.FormData.label: i18nc("@label:listbox Whether the system tray icons in the Panel always stay small or scale with the Panel's size", "Panel icon size:")
+-                Layout.preferredWidth: formLayout.maxComboboxWidth
+-                model: [
+-                    {
+-                        "label": i18nc("@item:inlistbox Icon size", "Small"),
+-                        "size": "small"
+-                    },
+-                    {
+-                        "label": scaleString,
+-                        "size": "scale"
+-                    }
+-                ]
+-                textRole: "label"
+-
+-                currentIndex: iconsPage.cfg_scaleIconsToFit ? 1 : 0
+-
+-                onActivated: index => {
+-                    iconsPage.cfg_scaleIconsToFit = model[currentIndex]["size"] == "scale";
+-                }
+-            }
+-
+-            QQC2.ComboBox {
+-                id: spacingChooser
+-
+-                Kirigami.FormData.label: i18nc("@label:listbox The spacing between system tray icons in the Panel", "Spacing:")
+-                Layout.preferredWidth: formLayout.maxComboboxWidth
+-                model: [
+-                    {
+-                        "label": i18nc("@item:inlistbox Icon spacing", "Small"),
+-                        "spacing": 1
+-                    },
+-                    {
+-                        "label": i18nc("@item:inlistbox Icon spacing", "Normal"),
+-                        "spacing": 2
+-                    },
+-                    {
+-                        "label": i18nc("@item:inlistbox Icon spacing", "Large"),
+-                        "spacing": 6
+-                    }
+-                ]
+-                textRole: "label"
+-
+-                currentIndex: switch (iconsPage.cfg_iconSpacing) {
+-                    case 1: return 0; // Small
+-                    case 2: return 1; // Normal
+-                    case 6: return 2; // Large
+-                }
+-
+-                onActivated: index => {
+-                    iconsPage.cfg_iconSpacing = model[currentIndex]["spacing"];
+-                }
+-            }
+-
+-            QQC2.ComboBox {
+-                id: layoutChooser
+-
+-                Kirigami.FormData.label: i18nc("@label:listbox Which direction system tray icons in the Panel emerge from the expander arrow", "Direction:")
+-                Layout.preferredWidth: formLayout.maxComboboxWidth
+-
+-                textRole: "text"
+-                valueRole: "value"
+-
+-                // Evaluate current system state for dynamic labels
+-                readonly property bool isRtl: Qt.application.layoutDirection === Qt.RightToLeft
+-                readonly property bool isVertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
+-
+-                model: {
+-                    if (isVertical) {
+-                        // Vertical default is arrow at bottom, expanding upwards
+-                        return [
+-                            { "text": i18n("Bottom-to-top"), "value": false },
+-                            { "text": i18n("Top-to-bottom"), "value": true }
+-                        ];
+-                    } else if (isRtl) {
+-                        // RTL default is arrow on left, expanding to the right
+-                        return [
+-                            { "text": i18n("Left-to-right"), "value": false },
+-                            { "text": i18n("Right-to-left"), "value": true }
+-                        ];
+-                    } else {
+-                        // Standard LTR default is arrow on right, expanding to the left
+-                        return [
+-                            { "text": i18n("Right-to-left"), "value": false },
+-                            { "text": i18n("Left-to-right"), "value": true }
+-                        ];
+-                    }
+-                }
+-
+-                currentIndex: iconsPage.cfg_reverseIconOrder ? 1 : 0
+-                onActivated: iconsPage.cfg_reverseIconOrder = currentValue;
+-            }
+-
+-            QQC2.Label {
+-                visible: Kirigami.Settings.tabletMode
+-                text: i18nc("@info:usagetip under a combobox when Touch Mode is on", "Automatically set to Large when in Touch Mode")
+-                textFormat: Text.PlainText
+-                font: Kirigami.Theme.smallFont
+-            }
++        QQC2.CheckBox {
++            text: i18nc("@option:check", "Size to fit its items")
++            checked: iconsPage.cfg_popupFitContents
++            onToggled: iconsPage.cfg_popupFitContents = checked
+         }
+-    }
+-
+-    view: ListView {
+-        id: itemsList
+ 
+-        property real keySequenceColumnWidth: Kirigami.Units.gridUnit
+-        readonly property int iconSize: Kirigami.Units.iconSizes.smallMedium
+-
+-        clip: true
++        QQC2.CheckBox {
++            text: i18nc("@option:check", "Allow resizing (fitted size is the minimum)")
++            enabled: iconsPage.cfg_popupFitContents
++            checked: iconsPage.cfg_popupResizable
++            onToggled: iconsPage.cfg_popupResizable = checked
++            QQC2.ToolTip.visible: hovered
++            QQC2.ToolTip.text: i18nc("@info:tooltip", "Drag the popup's top or side edge to make it larger; the size is remembered. Without size-to-fit the popup is always resizable.")
++        }
+ 
+-        model: KItemModels.KSortFilterProxyModel {
+-            id: sortFilterProxyModel
+-            filterCaseSensitivity: Qt.CaseInsensitive
+-            Component.onCompleted: sourceModel = Plasmoid.configSystemTrayModel // avoid unnecessary binding, it causes loops
++        QQC2.CheckBox {
++            text: i18nc("@option:check", "Line between widgets and apps")
++            checked: iconsPage.cfg_popupSeparator
++            onToggled: iconsPage.cfg_popupSeparator = checked
+         }
+-        reuseItems: true
+-
+-        headerPositioning: ListView.OverlayHeader
+-        header: Kirigami.InlineViewHeader {
+-            width: itemsList.width
+-            text: i18nc("@title:column", "Entries")
+-            actions: [
+-                Kirigami.Action {
+-                    id: showAllCheckBox
+-                    text: i18nc("@option:check, This is referring to system tray entries", "Always show all")
+-                    onToggled: iconsPage.cfg_showAllItems = checked
+-                    checked: iconsPage.cfg_showAllItems
+-                    displayComponent: QQC2.CheckBox {
+-                        horizontalPadding: Kirigami.Units.largeSpacing
+-                        text: showAllCheckBox.text
+-                        checked: showAllCheckBox.checked
+-                        onToggled: showAllCheckBox.toggle()
+-                    }
+-                },
+-                Kirigami.Action {
+-                    id: searchAction
+-                    property string searchText: ""
+-                    displayComponent: Kirigami.SearchField {
+-                        onTextChanged: {
+-                            // reset currentIndex to avoid passing focus to the currentItem when
+-                            // the model updates
+-                            itemsList.currentIndex = -1
+-                            sortFilterProxyModel.filterString = text
+-                        }
+-                    }
+-                }
++
++        QQC2.ComboBox {
++            Kirigami.FormData.label: i18nc("@label:listbox", "Popup header:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            textRole: "text"
++            valueRole: "value"
++            model: [
++                { text: i18nc("@item:inlistbox popup header", "Title and buttons"), value: 0 },
++                { text: i18nc("@item:inlistbox popup header", "Buttons only"), value: 1 },
++                { text: i18nc("@item:inlistbox popup header", "Hidden (clean)"), value: 2 },
+             ]
++            currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupHeader))
++            onActivated: iconsPage.cfg_popupHeader = currentValue
++            QQC2.ToolTip.visible: hovered
++            QQC2.ToolTip.text: i18nc("@info:tooltip", "Widget pages opened from the popup keep their header and back button. With the header hidden, configure the tray from its right-click menu.")
+         }
+ 
+-        section {
+-            property: "category"
+-            delegate: Kirigami.ListSectionHeader {
+-                required property string section
+-
+-                text: iconsPage.categoryName(section)
+-                width: itemsList.width
+-            }
++        QQC2.ComboBox {
++            Kirigami.FormData.label: i18nc("@label:listbox", "Gap between widgets and apps:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            textRole: "text"
++            valueRole: "value"
++            model: [
++                { text: i18nc("@item:inlistbox section gap", "Normal"), value: 0 },
++                { text: i18nc("@item:inlistbox section gap", "Wide"), value: 1 },
++                { text: i18nc("@item:inlistbox section gap", "Extra wide"), value: 2 },
++            ]
++            currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupSectionGap))
++            onActivated: iconsPage.cfg_popupSectionGap = currentValue
+         }
+ 
+-        delegate: TrayItemDelegate {}
+-    }
+-
+-    // Re-add separator line between footer and list view
+-    extraFooterTopPadding: true
+-
+-    /*!
+-    * Delegate representing each system tray item.
+-    */
+-    component TrayItemDelegate: QQC2.ItemDelegate {
+-        id: listItem
+-
+-        required property var applet
+-        required property var decoration
+-        required property string displayText
+-        required property int index
+-        required property string itemId
+-        required property string itemType
+-
+-        width: itemsList.width
+-
+-        Kirigami.Theme.useAlternateBackgroundColor: true
+-
+-        // Don't need highlight, hover, or pressed effects
+-        highlighted: false
+-        hoverEnabled: false
+-        down: false
++        QQC2.ComboBox {
++            Kirigami.FormData.label: i18nc("@label:listbox", "Widget icon size:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            textRole: "text"
++            valueRole: "value"
++            model: [
++                { text: i18nc("@item:inlistbox icon size", "Small"), value: 0 },
++                { text: i18nc("@item:inlistbox icon size", "Medium"), value: 1 },
++                { text: i18nc("@item:inlistbox icon size", "Large"), value: 2 },
++                { text: i18nc("@item:inlistbox icon size", "Extra large"), value: 3 },
++            ]
++            currentIndex: Math.max(0, Math.min(3, iconsPage.cfg_widgetIconSize))
++            onActivated: iconsPage.cfg_widgetIconSize = currentValue
++        }
+ 
+-        readonly property bool isPlasmoid: itemType === "Plasmoid"
++        QQC2.ComboBox {
++            Kirigami.FormData.label: i18nc("@label:listbox", "App icon spacing:")
++            Layout.preferredWidth: formLayout.maxComboboxWidth
++            // Only used by the icon-only popup sized to its items.
++            enabled: !iconsPage.cfg_showPopupLabels && iconsPage.cfg_popupFitContents
++            textRole: "text"
++            valueRole: "value"
++            model: [
++                { "text": i18nc("@item:inlistbox app icon spacing", "Compact"), "value": 0 },
++                { "text": i18nc("@item:inlistbox app icon spacing", "Medium"), "value": 1 },
++                { "text": i18nc("@item:inlistbox app icon spacing", "Wide"), "value": 2 },
++            ]
++            currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_appIconSpacing))
++            onActivated: iconsPage.cfg_appIconSpacing = currentValue
++        }
+ 
+-        contentItem: FocusScope {
+-            implicitHeight: childrenRect.height
++        RowLayout {
++            Kirigami.FormData.label: i18nc("@label:listbox tint for monochrome tray icons", "Icon color:")
++            spacing: Kirigami.Units.smallSpacing
+ 
+-            onActiveFocusChanged: if (activeFocus) {
+-                listItem.ListView.view.positionViewAtIndex(listItem.index, ListView.Contain);
++            QQC2.ComboBox {
++                Layout.preferredWidth: formLayout.maxComboboxWidth
++                textRole: "text"
++                valueRole: "value"
++                model: [
++                    { "text": i18nc("@item:inlistbox icon color", "Theme default"), "value": 0 },
++                    { "text": i18nc("@item:inlistbox icon color", "Accent color"), "value": 1 },
++                    { "text": i18nc("@item:inlistbox icon color", "Custom"), "value": 2 },
++                ]
++                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_iconColorMode))
++                onActivated: iconsPage.cfg_iconColorMode = currentValue
+             }
+ 
+-            RowLayout {
+-                width: parent.width
+-                spacing: Kirigami.Units.smallSpacing
+-
+-                Kirigami.Icon {
+-                    implicitWidth: itemsList.iconSize
+-                    implicitHeight: itemsList.iconSize
+-                    source: listItem.decoration
+-                    animated: false
+-                }
+-
+-                QQC2.Label {
+-                    id: nameLabel
+-                    Layout.fillWidth: true
+-                    maximumLineCount: 1
+-                    text: listItem.displayText
+-                    textFormat: Text.PlainText
+-                    elide: Text.ElideRight
+-
+-                    QQC2.ToolTip {
+-                        visible: listItem.hovered && nameLabel.truncated
+-                        text: nameLabel.text
+-                    }
+-                }
+-
+-                QQC2.ComboBox {
+-                    id: visibilityComboBox
+-
+-                    readonly property string currentVisibility: iconsPage.changedVisibility.has(listItem.itemId) ? iconsPage.changedVisibility.get(listItem.itemId).replace("-sni", "") : originalVisibility
+-                    readonly property string originalVisibility: {
+-                        if (iconsPage.cfg_showAllItems || iconsPage.cfg_shownItems.indexOf(listItem.itemId) !== -1) {
+-                            return "shown";
+-                        } else if (iconsPage.cfg_hiddenItems.indexOf(listItem.itemId) !== -1) {
+-                            return "hidden";
+-                        } else if ((listItem.isPlasmoid && iconsPage.cfg_extraItems.indexOf(listItem.itemId) === -1) || (!listItem.isPlasmoid && iconsPage.cfg_disabledStatusNotifiers.indexOf(listItem.itemId) > -1)) {
+-                            return "disabled";
+-                        } else {
+-                            return "auto";
+-                        }
+-                    }
+-
+-                    implicitContentWidthPolicy: QQC2.ComboBox.WidestText
+-
+-                    enabled: !iconsPage.cfg_showAllItems && listItem.itemId
+-                    textRole: "text"
+-                    valueRole: "value"
+-
+-                    currentIndex: {
+-                        for (let i = 0; i < model.length; i++) {
+-                            if (model[i].value === currentVisibility) {
+-                                return i;
+-                            }
+-                        }
+-
+-                        return 0;
+-                    }
+-                    model: iconsPage.comboBoxModel
+-
+-                    onActivated: index => {
+-                        if (currentValue !== originalVisibility) {
+-                            if (currentValue === "disabled" && !listItem.isPlasmoid) {
+-                                disablingSniMessage.showWithAppName(nameLabel.text);
+-                            }
+-                            iconsPage.changedVisibility.set(listItem.itemId, currentValue + (listItem.isPlasmoid ? "" : "-sni"));
+-                        } else {
+-                            iconsPage.changedVisibility.delete(listItem.itemId);
+-                        }
+-                        iconsPage.changedVisibilityChanged();
+-                    }
+-                }
+-
+-                KQC.KeySequenceItem {
+-                    id: keySequenceItem
+-                    Layout.minimumWidth: itemsList.keySequenceColumnWidth
+-                    Layout.preferredWidth: itemsList.keySequenceColumnWidth
+-
+-                    // We want to keep the column the same size for all items,
+-                    // but only when not inputting a new shortcut, as the length
+-                    // of the shortcut may vary quite a bit while inputting. So
+-                    // rather than binding to widthChanged, we update the maximum
+-                    // column width only at specific moments: When the item is
+-                    // first added, or when we know the shortcut has changed and
+-                    // no further input happens.
+-                    function updateColumnWidth() {
+-                        itemsList.keySequenceColumnWidth = Math.max(implicitWidth, itemsList.keySequenceColumnWidth);
+-                    }
+-
+-                    // Delay this one tick to make sure the item has finished
+-                    // any layout that still needs to be done.
+-                    Component.onCompleted: Qt.callLater(updateColumnWidth)
+-
+-                    visible: listItem.isPlasmoid
+-                    enabled: visibilityComboBox.currentValue !== "disabled"
+-                    readonly property string originalKeySequence: listItem.applet ? listItem.applet.plasmoid.globalShortcut : ""
+-                    keySequence: iconsPage.changedShortcuts.has(listItem.applet?.plasmoid) ? iconsPage.changedShortcuts.get(listItem.applet?.plasmoid) : originalKeySequence
+-
+-                    onCaptureFinished: {
+-                        if (listItem.applet) {
+-                            if (keySequence !== listItem.applet.plasmoid.globalShortcut) {
+-                                iconsPage.changedShortcuts.set(listItem.applet.plasmoid, keySequence.toString());
+-                            } else {
+-                                iconsPage.changedShortcuts.delete(listItem.applet.plasmoid);
+-                            }
+-                            iconsPage.changedShortcutsChanged();
+-
+-                            updateColumnWidth()
+-                        }
+-                    }
+-                }
+-                // Placeholder for when KeySequenceItem is not visible
+-                Item {
+-                    Layout.minimumWidth: itemsList.keySequenceColumnWidth
+-                    Layout.maximumWidth: itemsList.keySequenceColumnWidth
+-                    visible: !keySequenceItem.visible
+-                }
+-
+-                QQC2.Button {
+-                    readonly property QtObject configureAction: (listItem.applet && listItem.applet.plasmoid.internalAction("configure")) || null
+-
+-                    Accessible.name: configureAction ? configureAction.text : ""
+-                    icon.name: "configure"
+-                    enabled: configureAction && configureAction.visible && configureAction.enabled
+-                    // Still reserve layout space, so not setting visible to false
+-                    opacity: enabled ? 1 : 0
+-                    onClicked: configureAction.trigger()
+-
+-                    QQC2.ToolTip {
+-                        // Strip out ampersands right before non-whitespace characters, i.e.
+-                        // those used to determine the alt key shortcut
+-                        text: parent.Accessible.name.replace(/&(?=\S)/g, "")
+-                    }
+-                }
++            KQC.ColorButton {
++                visible: iconsPage.cfg_iconColorMode === 2
++                color: iconsPage.cfg_iconColor
++                showAlphaChannel: false
++                dialogTitle: i18nc("@title:window", "Tray Icon Color")
++                onAccepted: newColor => iconsPage.cfg_iconColor = newColor
+             }
+         }
+     }
 diff --git a/applets/systemtray/qml/ExpandedRepresentation.qml b/applets/systemtray/qml/ExpandedRepresentation.qml
 index 7e29cb1..e6cdc57 100644
 --- a/applets/systemtray/qml/ExpandedRepresentation.qml
@@ -802,7 +1850,7 @@ index 7e29cb1..e6cdc57 100644
          PlasmoidPopupsContainer {
              id: container
 diff --git a/applets/systemtray/qml/HiddenItemsView.qml b/applets/systemtray/qml/HiddenItemsView.qml
-index a7e6f96..a31a8ee 100644
+index a7e6f96..9bce6f2 100644
 --- a/applets/systemtray/qml/HiddenItemsView.qml
 +++ b/applets/systemtray/qml/HiddenItemsView.qml
 @@ -12,11 +12,13 @@ import QtQuick
@@ -826,7 +1874,7 @@ index a7e6f96..a31a8ee 100644
 -        readonly property int columns: 2
 +        // Names hidden: compact icon grid, names shown as tooltips.
 +        readonly property bool iconGrid: !Plasmoid.configuration.showPopupLabels
-+        readonly property int iconCellLength: Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing * 2
++        readonly property int iconCellLength: root.popupWidgetIconSize + Kirigami.Units.largeSpacing * 2
 +        // In icon-grid mode the cell height depends on the cell width, so the
 +        // width must not depend on availableWidth (which shrinks when the
 +        // scrollbar appears): reserve a constant scrollbar gutter instead.
@@ -936,11 +1984,25 @@ index d5c6c1c..85394cc 100644
              return taskIcon.model?.Icon || taskIcon.model?.IconName || ""
          }
          active: taskIcon.containsMouse
+diff --git a/applets/systemtray/qml/config.qml b/applets/systemtray/qml/config.qml
+index c848bf3..51a9501 100644
+--- a/applets/systemtray/qml/config.qml
++++ b/applets/systemtray/qml/config.qml
+@@ -14,4 +14,9 @@ ConfigModel {
+          icon: "plasma"
+          source: "ConfigGeneral.qml"
+     }
++    ConfigCategory {
++         name: i18n("Entries")
++         icon: "preferences-desktop-notification"
++         source: "ConfigEntries.qml"
++    }
+ }
 diff --git a/applets/systemtray/qml/main.qml b/applets/systemtray/qml/main.qml
-index 8e56f1f..de469c9 100644
+index 8e56f1f..6d793b6 100644
 --- a/applets/systemtray/qml/main.qml
 +++ b/applets/systemtray/qml/main.qml
-@@ -20,8 +20,69 @@ import org.kde.plasma.plasmoid
+@@ -20,8 +20,79 @@ import org.kde.plasma.plasmoid
  ContainmentItem {
      id: root
  
@@ -983,6 +2045,16 @@ index 8e56f1f..de469c9 100644
 +    }
 +
 +
++    // Icon size of the widgets in the popup (widgetIconSize option).
++    readonly property int popupWidgetIconSize: {
++        switch (Plasmoid.configuration.widgetIconSize) {
++        case 0: return Kirigami.Units.iconSizes.smallMedium;
++        case 2: return Kirigami.Units.iconSizes.large;
++        case 3: return Kirigami.Units.iconSizes.huge;
++        default: return Kirigami.Units.iconSizes.medium;
++        }
++    }
++
 +    // True while an item is being dragged out of the tray or popup.
 +    property bool trayDragInProgress: false
 +    property bool filterInvalidatePending: false
@@ -1010,7 +2082,7 @@ index 8e56f1f..de469c9 100644
  
      Layout.minimumWidth: vertical ? Kirigami.Units.iconSizes.small : mainLayout.implicitWidth + Kirigami.Units.smallSpacing
      Layout.minimumHeight: vertical ? mainLayout.implicitHeight + Kirigami.Units.smallSpacing : Kirigami.Units.iconSizes.small
-@@ -36,6 +97,9 @@ ContainmentItem {
+@@ -36,6 +107,9 @@ ContainmentItem {
      readonly property bool oneRowOrColumn: tasksGrid.rowsOrColumns === 1
  
      readonly property alias hiddenModel: hiddenModel
@@ -1020,7 +2092,7 @@ index 8e56f1f..de469c9 100644
  
      Component.onCompleted: {
          // We need all the plasmoiditems to be there for correct working of shortcuts.
-@@ -81,12 +145,42 @@ ContainmentItem {
+@@ -81,12 +155,42 @@ ContainmentItem {
          target: systemTrayState
          function onExpandedChanged() {
              if (!systemTrayState.expanded) {
@@ -1065,7 +2137,7 @@ index 8e56f1f..de469c9 100644
      Instantiator {
          id: hiddenInstantiator
          // It's important that those are inactive at creation time
-@@ -145,6 +239,19 @@ ContainmentItem {
+@@ -145,6 +249,19 @@ ContainmentItem {
  
              /** Extracts the name of the system tray applet in the drag data if present
              * otherwise returns null*/
@@ -1085,7 +2157,7 @@ index 8e56f1f..de469c9 100644
              function systemTrayAppletName(event) {
                  if (event.mimeData.formats.indexOf("text/x-plasmoidservicename") < 0) {
                      return null;
-@@ -158,12 +265,24 @@ ContainmentItem {
+@@ -158,12 +275,24 @@ ContainmentItem {
              }
  
              onDragEnter: event => {
@@ -1110,7 +2182,7 @@ index 8e56f1f..de469c9 100644
                  const plasmoidId = systemTrayAppletName(event);
                  if (!plasmoidId) {
                      event.ignore();
-@@ -245,12 +364,93 @@ ContainmentItem {
+@@ -245,12 +374,93 @@ ContainmentItem {
  
                  model: activeModel
  
@@ -1204,7 +2276,7 @@ index 8e56f1f..de469c9 100644
                      // We need to recalculate the stacking order of the z values due to how keyboard navigation works
                      // the tab order depends exclusively from this, so we redo it as the position in the list
                      // ensuring tab navigation focuses the expected items
-@@ -271,14 +471,115 @@ ContainmentItem {
+@@ -271,14 +481,115 @@ ContainmentItem {
              ExpanderArrow {
                  id: expander
  
@@ -1322,7 +2394,7 @@ index 8e56f1f..de469c9 100644
              }
          }
  
-@@ -322,7 +623,9 @@ ContainmentItem {
+@@ -322,7 +633,9 @@ ContainmentItem {
                  : PlasmaCore.AppletPopup.AtScreenEdges | PlasmaCore.AppletPopup.AtPanelEdges
  
  
