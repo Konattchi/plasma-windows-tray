@@ -1,5 +1,5 @@
 diff --git a/applets/systemtray/main.xml b/applets/systemtray/main.xml
-index 78e4855..86aa64c 100644
+index 78e4855..facf0a4 100644
 --- a/applets/systemtray/main.xml
 +++ b/applets/systemtray/main.xml
 @@ -18,6 +18,9 @@
@@ -12,7 +12,7 @@ index 78e4855..86aa64c 100644
      <entry name="shownItems" type="StringList">
        <label>All items that are shown. It's a comma-separated string list of unique identifiers that are either plasmoid plugin ids or StatusNotifier ids.</label>
        <default></default>
-@@ -41,6 +44,38 @@
+@@ -41,6 +44,46 @@
        <label>spacing between icons, determined by this number multiplied by Kirigami.Units.smallSpacing</label>
        <default>2</default>
      </entry>
@@ -31,6 +31,14 @@ index 78e4855..86aa64c 100644
 +    <entry name="popupSeparator" type="bool">
 +      <label>Whether to draw a separating line between the widget grid and the application icons in the System Tray popup.</label>
 +      <default>false</default>
++    </entry>
++    <entry name="popupHeader" type="int">
++      <label>Header of the popup overview: 0 = title and buttons, 1 = buttons only, 2 = hidden. Applet pages always keep their header.</label>
++      <default>0</default>
++    </entry>
++    <entry name="popupSectionGap" type="int">
++      <label>Gap between the popup's widget grid and its application icons: 0 = normal, 1 = wide, 2 = extra wide.</label>
++      <default>0</default>
 +    </entry>
 +    <entry name="appIconSpacing" type="int">
 +      <label>Width of each application icon cell in the popup's overflow row when the popup is icon-only and sized to its items: 0 = compact, 1 = medium (matches the widget grid), 2 = wide (matches the names layout).</label>
@@ -270,10 +278,10 @@ index 007e62c..250b911 100644
              verticalAlignment: Text.AlignVCenter
              elide: Text.ElideRight
 diff --git a/applets/systemtray/qml/ConfigGeneral.qml b/applets/systemtray/qml/ConfigGeneral.qml
-index 043a621..e329ab2 100644
+index 043a621..4838411 100644
 --- a/applets/systemtray/qml/ConfigGeneral.qml
 +++ b/applets/systemtray/qml/ConfigGeneral.qml
-@@ -32,6 +32,14 @@ KCMUtils.ScrollViewKCM {
+@@ -32,6 +32,16 @@ KCMUtils.ScrollViewKCM {
      property bool cfg_scaleIconsToFit
      property int cfg_iconSpacing
      property bool cfg_reverseIconOrder
@@ -281,6 +289,8 @@ index 043a621..e329ab2 100644
 +    property bool cfg_popupFitContents
 +    property bool cfg_popupResizable
 +    property bool cfg_popupSeparator
++    property int cfg_popupHeader
++    property int cfg_popupSectionGap
 +    property int cfg_appIconSpacing
 +    property bool cfg_colorAppIcons
 +    property int cfg_iconColorMode
@@ -288,7 +298,7 @@ index 043a621..e329ab2 100644
      property bool cfg_showAllItems
      property list<string> cfg_shownItems: []
      property list<string> cfg_hiddenItems: []
-@@ -231,6 +239,14 @@ KCMUtils.ScrollViewKCM {
+@@ -231,6 +241,14 @@ KCMUtils.ScrollViewKCM {
                  }
              }
  
@@ -303,7 +313,7 @@ index 043a621..e329ab2 100644
              QQC2.ComboBox {
                  id: spacingChooser
  
-@@ -308,6 +324,76 @@ KCMUtils.ScrollViewKCM {
+@@ -308,6 +326,106 @@ KCMUtils.ScrollViewKCM {
                  textFormat: Text.PlainText
                  font: Kirigami.Theme.smallFont
              }
@@ -334,6 +344,36 @@ index 043a621..e329ab2 100644
 +                text: i18nc("@option:check", "Line between widgets and apps")
 +                checked: iconsPage.cfg_popupSeparator
 +                onToggled: iconsPage.cfg_popupSeparator = checked
++            }
++
++            QQC2.ComboBox {
++                Kirigami.FormData.label: i18nc("@label:listbox", "Popup header:")
++                Layout.preferredWidth: formLayout.maxComboboxWidth
++                textRole: "text"
++                valueRole: "value"
++                model: [
++                    { text: i18nc("@item:inlistbox popup header", "Title and buttons"), value: 0 },
++                    { text: i18nc("@item:inlistbox popup header", "Buttons only"), value: 1 },
++                    { text: i18nc("@item:inlistbox popup header", "Hidden (clean)"), value: 2 },
++                ]
++                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupHeader))
++                onActivated: iconsPage.cfg_popupHeader = currentValue
++                QQC2.ToolTip.visible: hovered
++                QQC2.ToolTip.text: i18nc("@info:tooltip", "Widget pages opened from the popup keep their header and back button. With the header hidden, configure the tray from its right-click menu.")
++            }
++
++            QQC2.ComboBox {
++                Kirigami.FormData.label: i18nc("@label:listbox", "Gap between widgets and apps:")
++                Layout.preferredWidth: formLayout.maxComboboxWidth
++                textRole: "text"
++                valueRole: "value"
++                model: [
++                    { text: i18nc("@item:inlistbox section gap", "Normal"), value: 0 },
++                    { text: i18nc("@item:inlistbox section gap", "Wide"), value: 1 },
++                    { text: i18nc("@item:inlistbox section gap", "Extra wide"), value: 2 },
++                ]
++                currentIndex: Math.max(0, Math.min(2, iconsPage.cfg_popupSectionGap))
++                onActivated: iconsPage.cfg_popupSectionGap = currentValue
 +            }
 +
 +            QQC2.ComboBox {
@@ -381,7 +421,7 @@ index 043a621..e329ab2 100644
      }
  
 diff --git a/applets/systemtray/qml/ExpandedRepresentation.qml b/applets/systemtray/qml/ExpandedRepresentation.qml
-index 7e29cb1..51e785b 100644
+index 7e29cb1..e6cdc57 100644
 --- a/applets/systemtray/qml/ExpandedRepresentation.qml
 +++ b/applets/systemtray/qml/ExpandedRepresentation.qml
 @@ -9,6 +9,8 @@ pragma ComponentBehavior: Bound
@@ -393,7 +433,7 @@ index 7e29cb1..51e785b 100644
  import org.kde.kirigami as Kirigami
  import org.kde.plasma.components as PlasmaComponents
  import org.kde.plasma.core as PlasmaCore
-@@ -18,10 +20,58 @@ import org.kde.plasma.plasmoid
+@@ -18,15 +20,79 @@ import org.kde.plasma.plasmoid
  Item {
      id: popup
  
@@ -415,8 +455,8 @@ index 7e29cb1..51e785b 100644
 +            : Math.max(1, upper.columns);
 +        const upperCellHeight = fitWidth ? upper.iconCellLength : upper.cellHeight;
 +        const upperRows = upper.count > 0 ? Math.ceil(upper.count / upperColumns) : 0;
-+        let h = trayHeading.implicitHeight;
-+        h += spacing + hiddenItemsView.Layout.topMargin + upperRows * upperCellHeight;
++        let h = headerShown ? trayHeading.implicitHeight + spacing : 0;
++        h += hiddenItemsView.Layout.topMargin + upperRows * upperCellHeight;
 +        if (compactTrayGrid.count > 0) {
 +            const appColumns = fitWidth
 +                ? Math.max(1, Math.floor(fittedWidth / compactTrayGrid.fitCellWidth))
@@ -425,6 +465,9 @@ index 7e29cb1..51e785b 100644
 +            h += spacing + appRows * compactTrayGrid.cellLength;
 +            if (appSeparator.visible) {
 +                h += spacing + appSeparator.implicitHeight;
++            }
++            if (upper.count > 0) {
++                h += 2 * sectionGap;
 +            }
 +        }
 +        return Math.ceil(Math.max(Kirigami.Units.gridUnit * 6, h + Kirigami.Units.smallSpacing));
@@ -439,7 +482,7 @@ index 7e29cb1..51e785b 100644
 +        const appW = compactTrayGrid.count > 0
 +            ? Math.min(compactTrayGrid.count, fitMaxColumns) * compactTrayGrid.fitCellWidth
 +            : 0;
-+        const headingW = trayHeading.implicitWidth;
++        const headingW = headerShown ? trayHeading.implicitWidth : 0;
 +        return Math.ceil(Math.max(Kirigami.Units.gridUnit * 10, headingW, upperW, appW));
 +    }
 +    Layout.minimumWidth: fitWidth ? fittedWidth : Kirigami.Units.gridUnit * 24
@@ -448,13 +491,31 @@ index 7e29cb1..51e785b 100644
 +    Layout.maximumWidth: fitWidth && !fitResizable ? fittedWidth : Number.POSITIVE_INFINITY
 +    Layout.minimumHeight: fitToContents ? fittedHeight : Kirigami.Units.gridUnit * 24
 +    Layout.maximumHeight: fitToContents && !fitResizable ? fittedHeight : Number.POSITIVE_INFINITY
++
++    // Overview header: 0 = title + buttons, 1 = buttons only, 2 = hidden.
++    readonly property int headerMode: systemTrayState.activeApplet ? 0 : Plasmoid.configuration.popupHeader
++    readonly property bool headerShown: headerMode !== 2
++    // Extra space above and below the widgets/apps separator.
++    readonly property int sectionGap: {
++        switch (Plasmoid.configuration.popupSectionGap) {
++        case 1: return Kirigami.Units.largeSpacing;
++        case 2: return Kirigami.Units.gridUnit;
++        default: return 0;
++        }
++    }
  
      property alias hiddenLayout: hiddenItemsView.layout
 +    property alias compactHiddenLayout: compactTrayGrid
      property alias plasmoidContainer: container
  
      // Header
-@@ -38,7 +88,138 @@ Item {
+     PlasmaExtras.PlasmoidHeading {
+         id: plasmoidHeading
++        visible: popup.headerShown
+         anchors {
+             top: parent.top
+             left: parent.left
+@@ -38,7 +104,138 @@ Item {
          }
      }
  
@@ -593,7 +654,25 @@ index 7e29cb1..51e785b 100644
      ColumnLayout {
          id: expandedRepresentation
          anchors.fill: parent
-@@ -243,8 +424,11 @@ Item {
+@@ -50,6 +247,7 @@ Item {
+         RowLayout {
+             id: trayHeading
+             Layout.fillWidth: true
++            visible: popup.headerShown
+ 
+             PlasmaComponents.ToolButton {
+                 id: backButton
+@@ -73,7 +271,8 @@ Item {
+                 leftPadding: backButton.visible ? 0 : Kirigami.Units.largeSpacing
+ 
+                 level: 1
+-                text: systemTrayState.activeApplet ? systemTrayState.activeApplet.plasmoid.title : i18n("Status and Notifications")
++                text: systemTrayState.activeApplet ? systemTrayState.activeApplet.plasmoid.title
++                    : popup.headerMode === 1 ? "" : i18n("Status and Notifications")
+                 maximumLineCount: 1
+                 textFormat: Text.PlainText
+                 elide: Text.ElideRight
+@@ -243,8 +442,11 @@ Item {
                  KeyNavigation.left: actionsButton.visible ? actionsButton : actionsButton.KeyNavigation.left
                  KeyNavigation.right: pinButton
  
@@ -607,7 +686,7 @@ index 7e29cb1..51e785b 100644
                  }
                  onClicked: actionsButton.applet.plasmoid.internalAction("configure").trigger();
              }
-@@ -263,18 +447,22 @@ Item {
+@@ -263,18 +465,22 @@ Item {
                  KeyNavigation.left: configureButton.visible ? configureButton : configureButton.KeyNavigation.left
                  KeyNavigation.tab: hiddenItemsView.visible ? hiddenItemsView.layout : container.currentItem?.nextItemInFocusChain() ?? null
  
@@ -633,7 +712,7 @@ index 7e29cb1..51e785b 100644
              visible: !systemTrayState.activeApplet
  
              KeyNavigation.up: pinButton
-@@ -287,6 +475,83 @@ Item {
+@@ -287,6 +493,88 @@ Item {
              }
          }
  
@@ -643,6 +722,8 @@ index 7e29cb1..51e785b 100644
 +            Layout.fillWidth: true
 +            Layout.leftMargin: Kirigami.Units.smallSpacing
 +            Layout.rightMargin: Kirigami.Units.smallSpacing
++            Layout.topMargin: popup.sectionGap
++            Layout.bottomMargin: popup.sectionGap
 +            visible: Plasmoid.configuration.popupSeparator
 +                && hiddenItemsView.visible && hiddenItemsView.layout.count > 0
 +                && compactTrayGrid.visible
@@ -675,6 +756,9 @@ index 7e29cb1..51e785b 100644
 +
 +            Layout.fillWidth: true
 +            Layout.fillHeight: false
++            // Without the separator line the whole gap sits above the apps.
++            Layout.topMargin: !appSeparator.visible && hiddenItemsView.visible && hiddenItemsView.layout.count > 0
++                ? 2 * popup.sectionGap : 0
 +            Layout.preferredHeight: visible ? visibleRows * cellLength : 0
 +            Layout.maximumHeight: maximumRows * cellLength
 +

@@ -29,6 +29,11 @@
 - *Allow resizing* (`popupResizable`, default off): with *Size to fit its
   items* on, the fitted size becomes the minimum and the popup's free edges
   can be dragged to make it larger; the size is remembered.
+- *Popup header* (`popupHeader`): Title and buttons (default) / Buttons
+  only / Hidden (clean) for the popup overview; widget pages keep their
+  header and back button.
+- *Gap between widgets and apps* (`popupSectionGap`): Normal (default) /
+  Wide / Extra wide spacing around the separator line.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 
