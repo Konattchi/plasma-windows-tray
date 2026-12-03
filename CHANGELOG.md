@@ -22,6 +22,13 @@
   colored icon (from its desktop entry, or the tray icon name without a
   `_tray_mono`/`-symbolic`-style suffix) instead of a one-color tray icon.
   Attention icons are still honoured; items without a match keep their icon.
+- *Icon color* (General page, `iconColorMode`/`iconColor`, default Theme):
+  tint monochrome tray icons with the accent color or a custom color.
+- *Line between widgets and apps* (`popupSeparator`, default off): a
+  separator between the popup's widget grid and its application icons.
+- *Allow resizing* (`popupResizable`, default off): with *Size to fit its
+  items* on, the fitted size becomes the minimum and the popup's free edges
+  can be dragged to make it larger; the size is remembered.
 - `tools/install-dev-build.sh` developer helper for reinstalling a locally
   rebuilt plugin into an existing managed installation.
 

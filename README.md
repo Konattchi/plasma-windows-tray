@@ -27,6 +27,8 @@ The normal Plasma System Tray popup keeps its built-in Plasma controls at the to
 - Use Plasma's native theme-aware tooltips for the popup header controls.
 - Optional icon-only popup: System Tray Settings → General → *Popup: Show item names*. When unchecked, the popup shows a compact icon grid and item names appear as tooltips.
 - Popup sizes itself to its items (System Tray Settings → General → *Popup: Size to fit its items*, on by default): height always, width too when item names are hidden. Applet pages keep the normal size. *App icon spacing* (Compact / Medium / Wide) sets how far apart app icons sit in that mode.
+- Optional icon tint for monochrome tray icons: theme default, accent color, or a custom color.
+- Optional line between the popup's widgets and app icons, and an option to keep the fitted popup resizable.
 - Optional full-color app icons in the tray (System Tray Settings → General → *Use full-color app icons*), e.g. Steam's colored logo instead of its one-color tray icon.
 - Drop positions follow the item under the pointer, so reordering works with *Direction* (reverse icon order), right-to-left locales and vertical panels.
 
