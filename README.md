@@ -5,8 +5,8 @@ A KDE Plasma System Tray modification that adds a Windows-style tray overflow wo
 ## Project status
 
 **Release:** 1.0.0  
-**Supported patch selection:** KDE Plasma 6.7.x and 6.8.x; **runtime-tested:** Plasma 6.7.4 and 6.8.0  
-**Tested:** KDE Plasma 6.7.4 and 6.8.0 (CachyOS)
+**Supported patch selection:** KDE Plasma 6.7.x and 6.8.x; **runtime-tested:** Plasma 6.7.4, 6.8.0 and 6.8.3  
+**Tested:** KDE Plasma 6.7.4, 6.8.0 and 6.8.3 (CachyOS)
 
 The installer has been tested end-to-end on Plasma 6.7.4 and Plasma 6.8.0: source checkout, patching, compilation, installation, and verification. On Plasma 6.8.0, restore to the stock plugin and reinstallation were also tested successfully.
 
@@ -25,10 +25,24 @@ The normal Plasma System Tray popup keeps its built-in Plasma controls at the to
 - Persist tray ordering across Plasma restarts.
 - Preserve normal clicks, activation, context menus, and applet behavior.
 - Use Plasma's native theme-aware tooltips for the popup header controls.
+- Optional icon-only popup: System Tray Settings → General → *Popup: Show item names*. When unchecked, the popup shows a compact icon grid and item names appear as tooltips.
+- Popup sizes itself to its items (System Tray Settings → General → *Popup: Size to fit its items*, on by default): height always, width too when item names are hidden. Applet pages keep the normal size. *App icon spacing* (Compact / Medium / Wide) sets how far apart app icons sit in that mode.
+- Optional icon tint for monochrome tray icons: theme default, accent color, or a custom color.
+- Optional line between the popup's widgets and app icons, and an option to keep the fitted popup resizable.
+- Optional clean popup without the title header, and an adjustable gap between widgets and apps.
+- Adjustable widget icon size in the popup, and tray entries on their own Entries settings page.
+- Optional full-color app icons in the tray (System Tray Settings → General → *Use full-color app icons*), e.g. Steam's colored logo instead of its one-color tray icon.
+- Drop positions follow the item under the pointer, so reordering works with *Direction* (reverse icon order), right-to-left locales and vertical panels.
 
 ## Quick install — Plasma 6.7.x / 6.8.x
 
 Copy and paste this into a terminal:
+
+Build dependencies on Arch/CachyOS beyond a normal Plasma install (CMake reports anything else that is missing):
+
+```bash
+sudo pacman -S --needed base-devel cmake extra-cmake-modules ninja plasma-wayland-protocols wayland-protocols
+```
 
 ```bash
 git clone https://github.com/Konattchi/plasma-windows-tray.git
@@ -69,7 +83,7 @@ You can also run the repository release checks:
 ./scripts/check-release.sh
 ```
 
-The installer selects the 6.7 patches for Plasma 6.7.x and attempts the combined 6.8 patch on 6.8.x. Only 6.8.0 has been runtime-tested; later 6.8 releases may change upstream source, so failed patch application stops before installation. A minor-version upgrade also requires a new version-matched stock backup and fresh managed state: never reuse an older version's restore backup. Other versions are not supported by the current patch selector, including when `--force-version` is supplied.
+The installer selects the 6.7 patches for Plasma 6.7.x and attempts the combined 6.8 patch on 6.8.x. 6.8.0 and 6.8.3 have been runtime-tested; later 6.8 releases may change upstream source, so failed patch application stops before installation. A minor-version upgrade also requires a new version-matched stock backup and fresh managed state: never reuse an older version's restore backup. Other versions are not supported by the current patch selector, including when `--force-version` is supplied.
 
 On first managed installation it seeds an immutable restore backup from the explicitly supplied stock plugin and does not overwrite that backup automatically. Backups from earlier Plasma versions must be archived before starting a new managed installation.
 
@@ -94,7 +108,7 @@ git pull
 
 `reapply.sh` requires the existing managed installation state and immutable restore backup. It deliberately refuses to create a new backup from the post-update plugin, so the original stock restore copy remains protected. It then uses the normal installer to rebuild against the detected Plasma version and runs `verify.sh` automatically.
 
-If the dry run reports a version other than 6.7.x or exactly 6.8.0, do not attempt installation until a compatible patch is available.
+If the dry run reports a version other than 6.7.x or 6.8.x, do not attempt installation until a compatible patch is available.
 
 For developers, the repository also includes a compatibility-only build helper:
 
@@ -108,12 +122,13 @@ That helper performs a compatibility build but does not automatically install th
 
 - `patches/plasma-6.7-systemtray.patch` — Windows-style tray behavior and overflow UI.
 - `patches/plasma-6.7-native-tooltips.patch` — native Plasma tooltip behavior for the popup header controls.
-- `patches/plasma-6.8-systemtray.patch` — combined System Tray and native tooltip changes for Plasma 6.8.0.
+- `patches/plasma-6.8-systemtray.patch` — combined System Tray, native tooltip and icon-only popup changes for Plasma 6.8.x.
 - `scripts/install.sh` — checks, downloads matching Plasma source, patches, builds, backs up, installs, and restarts Plasma.
 - `scripts/reapply.sh` — safely rebuilds and reapplies an existing managed installation after Plasma updates.
 - `scripts/verify.sh` — verifies whether the installed plugin matches the managed mod or backup.
 - `scripts/restore.sh` — restores the System Tray plugin backup created by the installer.
 - `scripts/rebuild-after-plasma-update.sh` — compatibility build helper.
+- `tools/install-dev-build.sh` — developer helper: installs an already-built plugin from `~/.cache/plasma-windows-tray/build` into an existing managed installation (graphical `pkexec` prompt), updates the recorded hash and restarts Plasma.
 - `docs/COMPATIBILITY.md` — compatibility notes.
 - `docs/DEVELOPMENT-NOTES.md` — implementation notes.
 - `docs/LICENSE-AUDIT.md` — SPDX audit of modified upstream files.

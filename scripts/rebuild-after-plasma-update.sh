@@ -17,7 +17,7 @@ case "$SOURCE_TAG" in
         PATCH="$PROJECT_ROOT/patches/plasma-6.7-systemtray.patch"
         TOOLTIP_PATCH="$PROJECT_ROOT/patches/plasma-6.7-native-tooltips.patch"
         ;;
-    v6.8.0)
+    v6.8.*)
         PATCH="$PROJECT_ROOT/patches/plasma-6.8-systemtray.patch"
         TOOLTIP_PATCH=""
         ;;
